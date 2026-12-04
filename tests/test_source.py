@@ -590,9 +590,14 @@ def test_sdef_number_formats(mixed_source):
     cosines = [float(v) for v in entries]
     np.testing.assert_allclose(cosines, mixed_source.cosine_grid_out[::-1], rtol=0, atol=5e-16)
     assert all(b > a for a, b in zip(cosines, cosines[1:]))
-    # Radii to SDEF_RADIUS_DECIMALS decimal places; scraped percentages to 2
+    # Radii to SDEF_RADIUS_DECIMALS decimal places, without trailing zeros; scraped
+    # percentages to 2
     radii = re.findall(r"^  si1\d\d +0 (\S+)", text, re.M)
-    assert radii and all(re.fullmatch(rf"\d+\.\d{{{SDEF_RADIUS_DECIMALS}}}", r) for r in radii)
+    assert radii and all(
+        re.fullmatch(rf"\d+(\.\d{{0,{SDEF_RADIUS_DECIMALS - 1}}}[1-9])?", r) for r in radii
+    )
+    expected = np.round(mixed_source.radius_mids_out, SDEF_RADIUS_DECIMALS)[::-1]  # -z: reversed
+    assert [float(r) for r in radii] == list(expected)
     scraped = re.findall(r"\$ \((\S+)% scraped\)", text)
     assert scraped and all(re.fullmatch(r"\d+\.\d{2}", p) for p in scraped)
 

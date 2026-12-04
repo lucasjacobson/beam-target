@@ -113,6 +113,7 @@ EXAMPLE_CASES = [
     "p_Li_thin",
     "t_D2",
     "p_Be_thick",
+    "DT50_gaussian",
     "DT50_srim",
     "DT50_beam_stops",
     "DT50_find_length",

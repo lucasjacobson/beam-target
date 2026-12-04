@@ -114,6 +114,21 @@ CASES = {
         ),
         "+x", "entry_position", (0.0, 0.0, 0.0),
     ),
+    # A Gaussian beam (sigma 0.4 cm) cut off by the 1 cm wall: one tabulated radial
+    # distribution (si3 A)
+    "gaussian": (
+        dict(beam_radius_entry=None, beam_sigma=0.4, divergence=[0.0]),
+        "-x", "backstop_position", (0.0, 0.0, 0.0),
+    ),
+    # A Gaussian beam cut off again by a narrower second wall: one table per output bin
+    "gaussian_walls": (
+        dict(
+            beam_radius_entry=None, beam_sigma=0.4, length=[20.0, 30.0], pressure=[5.0, 5.0],
+            temperature=[25.0, 25.0], wall_radius=[1.0, 0.5], divergence=[0.0, 0.0],
+            position_bins=[2, 3], position_substeps=[5, 5],
+        ),
+        "+y", "entry_position", (1.0, 2.0, 3.0),
+    ),
 }  # fmt: skip
 
 
@@ -186,6 +201,17 @@ def sampled(request, tmp_path_factory):
     }
 
 
+def radial_fraction(s, rho, R):
+    """The fraction of the beam within radius rho of the axis, of a beam whose edge is R:
+    uniform on [0, 1] for particles sampled from the right radial distribution. For a uniform
+    beam (rho/R)^2; for a Gaussian one cut off at R, (1 - g(rho)) / (1 - g(R)), with
+    g(r) = exp(-r^2 / (2 sigma^2))."""
+    if s.beam_profile == "uniform":
+        return (rho / R) ** 2
+    sigma = s.beam_sigma
+    return np.expm1(-(rho**2) / (2 * sigma**2)) / np.expm1(-(R**2) / (2 * sigma**2))
+
+
 def _total(s, axes):
     """The source summed over the given axes of (position, angle, energy) and the reactions
     (energy-resolved sums use the common mesh of neutrons_by_angle_and_energy)."""
@@ -203,8 +229,9 @@ def test_positions_along_the_beam(sampled):
 
 
 def test_radius_and_azimuth(sampled):
-    """Within each position bin, particles fill a disc of the beam edge radius uniformly in
-    area (the radius as written in the card, to SDEF_RADIUS_DECIMALS), at every azimuth."""
+    """Within each position bin, particles fill a disc of the beam edge radius (as written in
+    the card, to SDEF_RADIUS_DECIMALS) at every azimuth: uniformly in area, or for a Gaussian
+    beam as the Gaussian cut off there (see radial_fraction)."""
     s = sampled["source"]
     from beamtarget.source import SDEF_RADIUS_DECIMALS
 
@@ -215,7 +242,8 @@ def test_radius_and_azimuth(sampled):
         R = round(s.radius_mids_out[k], SDEF_RADIUS_DECIMALS)
         rho = sampled["rho"][in_bin]
         assert np.all(rho <= R * (1 + 1e-9)), f"{sampled['name']}: outside the beam radius"
-        assert_mean_matches((rho / R) ** 2, 0.5, 1 / 12, f"{sampled['name']}: rho^2, bin {k}")
+        fraction = radial_fraction(s, rho, R)
+        assert_mean_matches(fraction, 0.5, 1 / 12, f"{sampled['name']}: radius, bin {k}")
     n = len(sampled["rho"])
     for key in ("across_unit", "u_across_unit"):
         mean = np.mean(sampled[key], axis=0)

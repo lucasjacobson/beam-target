@@ -70,7 +70,6 @@ POSITION = Measure("length", None, example="0 cm")
 CASE_SETTINGS = {
     "regions": list,  # The regions the beam passes through, in order (see REGION_SETTINGS)
     "beam_energy_entry": BEAM_ENERGY,  # Beam energy where it enters the first region
-    "beam_radius_entry": RADIUS,  # Beam radius where it enters the first region
     "angle_bin_width": ANGLE_BIN,  # Width of the emission-angle bins (output mesh)
     "energy_bin_width": NEUTRON_ENERGY,  # Width of the neutron energy bins (output mesh)
 }
@@ -93,6 +92,12 @@ RENAMED_SETTINGS = {
 BEAM_SETTINGS = {
     "beam_current": CURRENT,  # Beam current
     "yield_total": float,  # Total neutron yield [n/s]
+}
+
+# Beam profile settings: every case needs exactly one of these (directly or from [defaults])
+PROFILE_SETTINGS = {
+    "beam_radius_entry": RADIUS,  # A uniform beam: its radius where it enters the first region
+    "beam_sigma": RADIUS,  # A Gaussian beam: its standard deviation across the beam
 }
 
 # Optional case settings and their defaults
@@ -360,6 +365,7 @@ def load_input(path):
     allowed = (
         list(CASE_SETTINGS)
         + list(BEAM_SETTINGS)
+        + list(PROFILE_SETTINGS)
         + list(OPTIONAL_CASE_SETTINGS)
         + list(PLACEMENT_SETTINGS)
     )
@@ -416,6 +422,22 @@ def load_input(path):
             raise InputError(
                 f"{where}: give one of beam_current and yield_total (the other is calculated)"
             )
+        profile = [key for key in PROFILE_SETTINGS if key in s]
+        if len(profile) > 1:  # The case's own setting overrides the other from [defaults]
+            profile = [key for key in PROFILE_SETTINGS if key in case]
+            if len(profile) != 1:
+                raise InputError(
+                    f"{where}: beam_radius_entry and beam_sigma are both set; give one"
+                )
+        if len(profile) != 1:
+            raise InputError(
+                f"{where}: give one of beam_radius_entry (a uniform beam) and beam_sigma (a "
+                "Gaussian beam)"
+            )
+        beam_shape = {key: None for key in PROFILE_SETTINGS}
+        beam_shape[profile[0]] = _read_measure(
+            where, profile[0], s[profile[0]], PROFILE_SETTINGS[profile[0]], units
+        )
         angle_bin_width = measured["angle_bin_width"]  # [rad]
         rate = {key: None for key in BEAM_SETTINGS}
         if given[0] == "beam_current":
@@ -472,7 +494,8 @@ def load_input(path):
                 "beam_energy_entry": measured["beam_energy_entry"],
                 "beam_current": rate["beam_current"],
                 "yield_total": rate["yield_total"],
-                "beam_radius_entry": measured["beam_radius_entry"],
+                "beam_radius_entry": beam_shape["beam_radius_entry"],
+                "beam_sigma": beam_shape["beam_sigma"],
                 # [deg], rounded so that "3 deg" stays exactly 3 through the radians
                 "angle_bin_width": float(f"{np.degrees(angle_bin_width):.12g}"),
                 "energy_bin_width": measured["energy_bin_width"],

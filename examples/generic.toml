@@ -35,7 +35,8 @@ beam              = "deuteron"
 regions           = ["chamber"]
 beam_energy_entry = "300 keV"
 beam_current      = "50 mA"
-beam_radius_entry = "0.2 cm"  # beam radius where it enters the first region
+beam_radius_entry = "0.2 cm"  # beam radius where it enters the first region (a uniform beam)
+# or, for a round Gaussian beam, beam_sigma (its standard deviation across the beam)
 
 # Angle and energy mesh (the position mesh belongs to each region)
 angle_bin_width   = "3 deg"  # "180 deg" gives an isotropic source
@@ -213,6 +214,12 @@ nuclear_data      = ["drosg", "../tests/data/endf/ENDF-B-VIII.1"]
 regions           = [
     { material = "Be", length = "0.5 cm", wall_radius = "4 cm", position_bins = 50, position_substeps = 20 },
 ]
+
+# A Gaussian beam instead of a uniform one: sigma 1.5 cm, so the 4 cm wall cuts off 2.9% of
+# it, which is scraped. A Gaussian beam cannot diverge.
+[cases.DT50_gaussian]
+beam_sigma = "1.5 cm"  # replaces beam_radius_entry from [defaults]
+regions    = [{ use = "chamber", divergence = "0 mrad" }]
 
 # --- Physics ---------------------------------------------------------------------------------
 

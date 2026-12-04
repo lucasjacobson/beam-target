@@ -64,6 +64,19 @@ TO_CM_OR_EV = {
     "ft": 30.48, "eV": 1.0, "keV": 1e3, "MeV": 1e6, "GeV": 1e9,
 }  # fmt: skip
 
+# A Gaussian beam's radial distribution is tabulated at this many intervals out to its edge
+# (see gaussian_radial_table); the MCNP SDEF card (source.py) uses the same table
+GAUSSIAN_RADIAL_INTERVALS = 100
+
+
+def gaussian_radial_table(sigma, edge, intervals=GAUSSIAN_RADIAL_INTERVALS):
+    """Return (radii, densities): the radial probability density of a round Gaussian beam with
+    standard deviation sigma in each direction across it, cut off at the radius edge,
+    r exp(-r^2 / (2 sigma^2)) (not normalized), at evenly spaced radii from 0 to edge, to be
+    interpolated linearly in between."""
+    r = np.linspace(0.0, edge, intervals + 1)
+    return r, r * np.exp(-(r**2) / (2 * sigma**2))
+
 
 def _unit_vector(direction):
     """Return the beam direction as a unit vector: from one of DIRECTIONS ("-z", ...) or any
@@ -168,8 +181,10 @@ def get_openmc_sources(path, direction=None, entry_position=None, backstop_posit
     has neutrons:
 
     - space: a cylinder along the beam axis, from the start to the end of the position bin,
-      uniform in area out to the beam edge radius over the bin (radius_mids, as in the SDEF
-      card).
+      out to the beam edge radius over the bin (radius_mids, as in the SDEF card): uniform in
+      area for a uniform beam, or for a Gaussian beam (beam_profile "gaussian") the round
+      Gaussian of standard deviation beam_sigma cut off at that edge, tabulated by
+      gaussian_radial_table.
     - angle: uniform in the cosine of the emission angle from the beam direction over the
       angle bin, and uniform in azimuth.
     - energy: the neutron spectrum of that position and angle, all reactions together, as a
@@ -207,6 +222,10 @@ def get_openmc_sources(path, direction=None, entry_position=None, backstop_posit
         _check_format(path, hf)
         x_grid = _read(hf, "x_grid")  # cm, from the entry point along the beam
         radius = _read(hf, "radius_mids")  # cm
+        # The beam profile across the beam (files before format_version 12: uniform)
+        profile = str(hf.attrs.get("beam_profile", "uniform"))
+        if profile == "gaussian":  # Its standard deviation across the beam [cm]
+            sigma = hf.attrs["beam_sigma"] * TO_CM_OR_EV[str(hf.attrs["beam_sigma_units"])]
         cosines = np.cos(np.radians(hf["angle_grid"][()]))  # Decreasing
         reactions = sorted(
             key.removeprefix("neutrons_") for key in hf if key.startswith("neutrons_")
@@ -236,8 +255,13 @@ def get_openmc_sources(path, direction=None, entry_position=None, backstop_posit
     grids = [energy_grids[rxn] for rxn in reactions]
     sources = []
     for i in range(len(x_grid) - 1):
+        if profile == "gaussian":  # The Gaussian cut off at the beam edge (the wall)
+            r_table, density = gaussian_radial_table(sigma, radius[i])
+            r = openmc.stats.Tabular(r_table, density, interpolation="linear-linear")
+        else:
+            r = openmc.stats.PowerLaw(a=0.0, b=radius[i], n=1)  # Uniform in area
         space = openmc.stats.CylindricalIndependent(
-            r=openmc.stats.PowerLaw(a=0.0, b=radius[i], n=1),  # Uniform in area
+            r=r,
             phi=phi,
             z=openmc.stats.Uniform(x_grid[i], x_grid[i + 1]),
             origin=tuple(entry),

@@ -158,9 +158,12 @@ including:
   energy more, but does not change the yields.
 - **Divergence** only grows the beam radius: the beam particles are taken to move along the
   axis (a 36 mrad divergence tilts them by about 2°, the same order as straggling).
-- **Beam profile:** the beam is uniform across its radius and expands self-similarly, so the
-  scraped fraction is that of a flat profile. This is not necessarily conservative: it scrapes
-  more than a centrally peaked beam, but less than a hollow one.
+- **Beam profile:** by default (`beam_radius_entry`) the beam is uniform across its radius
+  and expands self-similarly, so the scraped fraction is that of a flat profile. This is not
+  necessarily conservative: it scrapes more than a centrally peaked beam, but less than a
+  hollow one. A round Gaussian beam (`beam_sigma`, its standard deviation across the beam)
+  must not diverge; the walls cut it off, and the part beyond the narrowest wall met so far is
+  scraped. Only the neutrons' birth positions and the scraping depend on the profile.
 - **Compounds and mixtures** stop the beam as the sum of their atoms (Bragg additivity). SRIM's
   compound corrections (for water vapor, CO₂, air, etc.) are not applied, a few-percent
   effect for such additives; there are none for D/T gas or metal hydrides.

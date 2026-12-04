@@ -114,6 +114,35 @@ def sampled(request, h5_path, mixed_source, tmp_path_factory):
     }
 
 
+def test_gaussian_beam(tmp_path):
+    """A Gaussian beam cut off by its walls, the second narrower: within each position bin,
+    the radius follows the Gaussian cut off at that bin's edge, and the axial profile
+    follows the source."""
+    from conftest import make_source
+
+    s = make_source(
+        beam_radius_entry=None, beam_sigma=0.4, length=[20.0, 30.0], pressure=[5.0, 5.0],
+        temperature=[25.0, 25.0], wall_radius=[1.0, 0.5], divergence=[0.0, 0.0],
+        position_bins=[2, 3], position_substeps=[5, 5],
+    )  # fmt: skip
+    path = tmp_path / "source.h5"
+    s.write_hdf5(path, direction="+y", entry_position=[1.0, 2.0, 3.0])
+    r, _, _ = sample(tmp_path / "run", get_openmc_sources(path))
+    axis = np.array([0.0, 1.0, 0.0])
+    d = r - np.array([1.0, 2.0, 3.0])
+    along = d @ axis
+    rho = np.linalg.norm(d - along[:, None] * axis, axis=1)
+    counts, _ = np.histogram(along, s.x_grid_out)
+    axial = sum(np.sum(s.neutrons[rxn], (1, 2)) for rxn in s.reactions)
+    assert_counts_match(counts, axial, "gaussian: axial profile")
+    i = np.searchsorted(s.x_grid_out, along, side="right") - 1
+    g = lambda x: np.expm1(-(x**2) / (2 * 0.4**2))  # noqa: E731
+    for k, R in enumerate(s.radius_mids_out):
+        in_bin = rho[i == k]
+        assert np.all(in_bin <= R * (1 + 1e-9)), f"gaussian: outside the edge, bin {k}"
+        assert_mean_matches(g(in_bin) / g(R), 0.5, 1 / 12, f"gaussian: radius, bin {k}")
+
+
 def _bins(s, sampled):
     """Output-mesh bin of each particle: position i, angle j."""
     i = np.searchsorted(s.x_grid_out, sampled["along"], side="right") - 1

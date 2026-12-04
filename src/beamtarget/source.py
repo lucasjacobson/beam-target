@@ -70,6 +70,7 @@ from .nuclear import (
     parse_atom,
     two_body_energy_range,
 )
+from .openmc_source import gaussian_radial_table
 from .parallel import in_parallel
 from .units import (
     DEFAULT_UNITS,
@@ -131,13 +132,16 @@ SRIM_ISOTOPE_TABLES = {(1, 2): "D", (1, 3): "T", (2, 3): "He3"}
 
 # Decimal places for the beam radii in the SDEF card [cm]
 SDEF_RADIUS_DECIMALS = 5
+# A Gaussian beam with no wall to cut it off is cut off this many standard deviations from
+# its axis, where 1.5e-8 of it is left out
+GAUSSIAN_EDGE_SIGMAS = 6.0
 # Longest line of summary.toml before a list of strings is written one item per line
 SUMMARY_LINE_LENGTH = 100
 # Most energy cells in a surface plot (see surface_density)
 SURFACE_MAX_CELLS = 300
 
 # Version of the HDF5 output layout; increase it whenever the layout changes
-HDF5_FORMAT_VERSION = 11
+HDF5_FORMAT_VERSION = 12
 # Internal position steps per output position bin, unless a region gives its own
 POSITION_SUBSTEPS = 10
 # Position-mesh check (see check_position_mesh): warn if two-body lines move more than
@@ -815,7 +819,8 @@ class BeamTarget:
             kinetic energy, not per nucleon or per charge), which must be within the data of
             each reaction used (DROSG Legendre tables, or the top energy of an evaluation).
         beam_current: Beam current [A]; None to calculate it from yield_total.
-        beam_radius_entry: Beam radius where it enters the first region [cm].
+        beam_radius_entry: Radius of a uniform beam where it enters the first region [cm];
+            None for a Gaussian beam (beam_sigma).
         angle_bin_width: Width of the emission-angle bins of the output mesh [deg]. Must
             divide 180; 180 gives an isotropic source. (There is no internal angle mesh: each
             reaction is binned straight onto the output mesh.)
@@ -842,6 +847,10 @@ class BeamTarget:
             units.UNITS; the others are DEFAULT_UNITS. The inputs are always in the code's
             units (eV, A, Pa, K, rad, cm, g/cm3). The MCNP SDEF is in MCNP's units (cm, MeV)
             whatever these are.
+        beam_sigma: Standard deviation [cm] of a round Gaussian beam, in each direction across
+            it, instead of a uniform one (beam_radius_entry None). It cannot diverge, and the
+            walls cut it off: the part beyond the narrowest wall met so far is scraped (see
+            calculate_scraping).
     """
 
     def __init__(
@@ -860,6 +869,7 @@ class BeamTarget:
         beam="deuteron",
         nuclear_data=None,
         units=None,
+        beam_sigma=None,
     ):
         t0 = time.time()
 
@@ -886,7 +896,9 @@ class BeamTarget:
         self.beam_current = None if beam_current is None else float(beam_current)
         self.requested_yield_total = None if yield_total is None else float(yield_total)
         self.beam_current_calculated = self.beam_current is None
-        self.beam_radius_entry = float(beam_radius_entry)
+        self.beam_radius_entry = None if beam_radius_entry is None else float(beam_radius_entry)
+        self.beam_sigma = None if beam_sigma is None else float(beam_sigma)
+        self.beam_profile = "uniform" if self.beam_sigma is None else "gaussian"
         self.angle_bin_width = float(angle_bin_width)
         self.energy_bin_width = float(energy_bin_width)
         self.data_dir = DEFAULT_DATA_DIR if data_dir is None else str(data_dir)
@@ -1050,15 +1062,26 @@ class BeamTarget:
             require(np.all(known > 0), f"{key} must be positive")
         temperatures = self.temperature[~np.isnan(self.temperature)]
         require(np.all(temperatures > 0), "temperatures must be above 0 K")
-        require(self.beam_radius_entry > 0, "beam_radius_entry must be positive")
+        require(
+            (self.beam_radius_entry is None) != (self.beam_sigma is None),
+            "give one of beam_radius_entry (a uniform beam) and beam_sigma (a Gaussian beam)",
+        )
         walls = self.wall_radius[~np.isnan(self.wall_radius)]
         require(np.all(walls > 0), "wall radii must be positive")
-        require(
-            np.isnan(self.wall_radius[0]) or self.wall_radius[0] >= self.beam_radius_entry,
-            "the first region's wall_radius must not be smaller than beam_radius_entry (the beam "
-            "radius at entry)",
-        )
         require(np.all(self.divergence >= 0), "divergences must not be negative")
+        if self.beam_profile == "uniform":
+            require(self.beam_radius_entry > 0, "beam_radius_entry must be positive")
+            require(
+                np.isnan(self.wall_radius[0]) or self.wall_radius[0] >= self.beam_radius_entry,
+                "the first region's wall_radius must not be smaller than beam_radius_entry (the "
+                "beam radius at entry)",
+            )
+        else:
+            require(self.beam_sigma > 0, "beam_sigma must be positive")
+            require(
+                np.all(self.divergence == 0),
+                "a Gaussian beam (beam_sigma) cannot diverge: set every region's divergence to 0",
+            )
         for attr in ["position_bins", "position_substeps"]:
             counts = getattr(self, attr)
             require(np.all(counts == np.round(counts)), f"{attr} must be whole numbers")
@@ -1578,6 +1601,9 @@ class BeamTarget:
     def calculate_scraping(self, use_atan=False):
         """Grow the beam radius with divergence and work out how much is scraped.
 
+        A Gaussian beam (beam_sigma) does not diverge; the walls cut it off instead (see
+        _gaussian_scraping). For a uniform beam:
+
         The beam profile is assumed flat and to expand self-similarly: a particle at a
         fraction f of the beam radius r stays at f r. It is scraped off where f r exceeds the
         wall radius, so the fraction of the beam still left at a point is m^2, where m is the
@@ -1591,13 +1617,6 @@ class BeamTarget:
         Sets the beam edge radius (m r: the edge of the part left) [cm] and scrape fraction
         on the internal and output meshes.
         """
-        if use_atan:
-            divergence_mids = np.arctan(self.divergence_mids)
-        else:
-            divergence_mids = self.divergence_mids
-        free_radius = self.beam_radius_entry + np.append(0, np.cumsum(divergence_mids * self.dx))
-        self.free_radius_grid = free_radius  # Radius without the walls [cm]
-
         # Wall radius at each grid point: that of the bin ending there, so that the beam
         # scraped off by a narrower wall is scraped (and its power deposited) inside the
         # region with that wall, starting one bin in. A region without a wall (NaN) has an
@@ -1605,12 +1624,28 @@ class BeamTarget:
         walls = np.where(np.isnan(self.wall_radius), np.inf, self.wall_radius)
         wall_mids = np.repeat(walls, self.position_bins_internal)
         self.wall_grid = np.append(wall_mids[0], wall_mids)
-        kept = np.minimum.accumulate(np.minimum(1.0, self.wall_grid / free_radius))
-        self.scrape_grid = 1 - kept**2
+        if self.beam_profile == "gaussian":
+            self._gaussian_scraping(wall_mids)
+        else:
+            if use_atan:
+                divergence_mids = np.arctan(self.divergence_mids)
+            else:
+                divergence_mids = self.divergence_mids
+            steps = np.cumsum(divergence_mids * self.dx)
+            free_radius = self.beam_radius_entry + np.append(0, steps)  # Without the walls [cm]
+            kept = np.minimum.accumulate(np.minimum(1.0, self.wall_grid / free_radius))
+            self.scrape_grid = 1 - kept**2
+            self.radius_grid = free_radius * kept
+            # The fraction left at the middle of each step (for check_position_mesh)
+            free_mid = (free_radius[:-1] + free_radius[1:]) / 2
+            m_mid = np.minimum(kept[:-1], np.minimum(1.0, self.wall_grid[1:] / free_mid))
+            self.kept_step_mids = m_mid**2
         self.scrape_mids = (self.scrape_grid[:-1] + self.scrape_grid[1:]) / 2
 
-        self.radius_grid = free_radius * kept
-        rsq_mids = (self.radius_grid[:-1] ** 2 + self.radius_grid[1:] ** 2) / 2
+        if self.beam_profile == "gaussian":  # Each step's edge: its cut-off, at its end
+            rsq_mids = self.radius_grid[1:] ** 2
+        else:
+            rsq_mids = (self.radius_grid[:-1] ** 2 + self.radius_grid[1:] ** 2) / 2
         self.radius_mids = np.sqrt(rsq_mids)  # RMS radius in each bin
 
         # Output mesh: grid values are sampled, midpoint values are averaged
@@ -1621,6 +1656,23 @@ class BeamTarget:
         self.scrape_grid_out = np.array(self.scrape_grid[self.out_grid_inds])
         self.radius_mids_out = np.sqrt(condense(rsq_mids))
         self.scrape_mids_out = condense(self.scrape_mids)
+
+    def _gaussian_scraping(self, wall_mids):
+        """Scraping of a Gaussian beam (beam_sigma), which does not diverge: the walls cut it
+        off. Its part beyond the narrowest wall radius a met so far is scraped, a fraction
+        exp(-a^2 / (2 sigma^2)), and the part left is the Gaussian cut off at a. The beam
+        enters whole (the entry point has no wall), so the part beyond the first wall is
+        scraped in the first step, with its power deposited on that wall. The beam edge radius
+        (radius_grid), where the neutrons are made, is the cut-off radius from the entry point
+        on (that of the first wall there, not of the beam as it enters), or
+        GAUSSIAN_EDGE_SIGMAS standard deviations where no wall has cut the beam."""
+        sigma = self.beam_sigma
+        cut = np.minimum.accumulate(np.append(np.inf, wall_mids))  # Narrowest wall so far
+        self.scrape_grid = np.exp(-(cut**2) / (2 * sigma**2))
+        edge = np.minimum(cut[1:], GAUSSIAN_EDGE_SIGMAS * sigma)
+        self.radius_grid = np.append(edge[0], edge)
+        cut_mid = np.minimum(cut[:-1], wall_mids)  # At the middle of each step
+        self.kept_step_mids = 1 - np.exp(-(cut_mid**2) / (2 * sigma**2))
 
     def calculate_attenuation(self):
         """Work out how much of the beam is lost to nuclear reactions on the way.
@@ -1802,11 +1854,8 @@ class BeamTarget:
         width = self.energy_bin_width / MEV
         start = np.concatenate(([0], np.cumsum(self.position_bins_internal)))
         # The beam left at each grid point and at each step's middle (see calculate_scraping)
-        m_grid = np.sqrt(1 - self.scrape_grid)
-        free_mid = (self.free_radius_grid[:-1] + self.free_radius_grid[1:]) / 2
-        m_mid = np.minimum(m_grid[:-1], np.minimum(1.0, self.wall_grid[1:] / free_mid))
-        left_grid = m_grid**2 * self.survival_grid
-        left_mid = m_mid**2 * self.survival_mids
+        left_grid = (1 - self.scrape_grid) * self.survival_grid
+        left_mid = self.kept_step_mids * self.survival_mids
         # Each reaction's yield over the whole case (per beam particle), which the yield errors
         # are compared with
         case_total = {
@@ -2274,7 +2323,15 @@ class BeamTarget:
             ]
             + requested
             + [
-                ("beam_radius_entry", *self.in_units(self.beam_radius_entry, "radius")),
+                ("beam_profile", self.beam_profile, "uniform or gaussian"),
+                (
+                    ("beam_radius_entry", *self.in_units(self.beam_radius_entry, "radius"))
+                    if self.beam_profile == "uniform"
+                    else (
+                        "beam_sigma",
+                        *self.in_units(self.beam_sigma, "radius"),
+                    )
+                ),
                 (
                     "wall_radius",
                     self.in_units(self.wall_radius, "radius")[0],
@@ -2344,6 +2401,11 @@ class BeamTarget:
             hf.attrs["created"] = self.created
             hf.attrs["warnings"] = self.warnings  # See check_channels and check_position_mesh
             hf.attrs["direction"] = direction
+            hf.attrs["beam_profile"] = self.beam_profile  # "uniform" or "gaussian"
+            if self.beam_profile == "gaussian":  # Cut off at the beam edge (radius_mids)
+                sigma, unit = self.in_units(self.beam_sigma, "radius")
+                hf.attrs["beam_sigma"] = sigma
+                hf.attrs["beam_sigma_units"] = unit
             hf.attrs["entry_position"] = entry
             hf.attrs["backstop_position"] = backstop
             for key, value in (run_info or {}).items():
@@ -2522,21 +2584,40 @@ class BeamTarget:
             s += "c\n"
             s += dashed_line
 
-        # Radial distribution: uniform in area out to the beam edge radius of each bin
+        # Radial distribution: uniform in area out to the beam edge radius of each bin, or for
+        # a Gaussian beam the Gaussian cut off there (a density, interpolated linearly)
+        gaussian = self.beam_profile == "gaussian"
+
+        def radial(sid, r):
+            # The edge radius to SDEF_RADIUS_DECIMALS decimal places, without trailing zeros
+            edge = f"{r:.{SDEF_RADIUS_DECIMALS}f}".rstrip("0").rstrip(".")
+            if not gaussian:
+                return f"  si{sid:<3d} 0 {edge}"
+            radii, density = gaussian_radial_table(self.beam_sigma, r)
+            # The radii are evenly spaced from 0 to the edge: MCNP's "ni" fills them in
+            text = f"  si{sid:<3d} A 0 {len(radii) - 2}i {edge}"
+            return text + f"\n  sp{sid:<3d}" + _format_values(density / density.max(), ".5e", 6)
+
         s += "c\n"
-        s += "  sc3   Radial distribution\n"
+        if gaussian:
+            s += f"  sc3   Radial distribution: Gaussian, sigma = {self.beam_sigma:.6g} cm, cut off\n"
+        else:
+            s += "  sc3   Radial distribution\n"
         if divergent:
             rmids = self.radius_mids_out[::-1] if reverse_x else self.radius_mids_out
             smids = self.scrape_mids_out[::-1] if reverse_x else self.scrape_mids_out
             s += "  ds3 S" + _format_values(101 + np.arange(len(rmids)), "3d", 18) + "\n"
             s += "c\n"
             for i, (r, scraped) in enumerate(zip(rmids, smids)):
-                s += f"  si{101 + i:<3d} 0 {r:.{SDEF_RADIUS_DECIMALS}f}"
-                if scraped > 0:
-                    s += f"  $ ({scraped * 100:.2f}% scraped)"
-                s += "\n"
+                text = radial(101 + i, r)
+                if scraped > 0:  # After the first line, which is short enough for the comment
+                    first, _, rest = text.partition("\n")
+                    text = f"{first}  $ ({scraped * 100:.2f}% scraped)" + (
+                        "\n" + rest if rest else ""
+                    )
+                s += text + "\n"
         else:
-            s += f"  si3   0 {self.radius_mids_out[0]:.{SDEF_RADIUS_DECIMALS}f}\n"
+            s += radial(3, self.radius_mids_out[0]) + "\n"
         s += "c\n"
         s += dashed_line
 
@@ -2982,7 +3063,12 @@ class BeamTarget:
 
         radius, L_unit = self.in_units(self.radius_grid_out, "radius")
         wall_radius = self.in_units(self.wall_radius, "radius")[0]
-        ax_radius.plot(x, radius, label="Beam edge")
+        if self.beam_profile == "gaussian":  # The edge is where the walls cut the Gaussian off
+            sigma = self.in_units(self.beam_sigma, "radius")[0]
+            ax_radius.plot(x, radius, label="Beam edge (cut off)")
+            ax_radius.axhline(sigma, color="C1", linestyle="--", label=f"σ = {sigma:.3g}")
+        else:
+            ax_radius.plot(x, radius, label="Beam edge")
         region_edges = np.append(0, np.cumsum(self.length)) * scale
         ax_radius.stairs(
             wall_radius, region_edges, baseline=None, color="k", linewidth=1.5, label="Wall"

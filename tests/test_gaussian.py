@@ -1,0 +1,135 @@
+"""A Gaussian beam (beam_sigma): cut off by the walls, the part beyond scraped; its outputs."""
+
+import tomllib
+
+import h5py
+import numpy as np
+import pytest
+from conftest import make_source
+from test_cli import BASE as BASE_INPUT
+
+from beamtarget import load_input
+from beamtarget.openmc_source import GAUSSIAN_RADIAL_INTERVALS, gaussian_radial_table
+from beamtarget.source import GAUSSIAN_EDGE_SIGMAS
+
+SIGMA = 0.4  # cm; SMALL_CASE's wall is 1 cm, 2.5 sigma, so 4.4% of the beam is cut off
+
+
+def gaussian(**overrides):
+    return make_source(**{"beam_radius_entry": None, "beam_sigma": SIGMA, "divergence": [0.0],
+                          **overrides})  # fmt: skip
+
+
+def tail(a, sigma=SIGMA):
+    """Fraction of a round Gaussian beyond radius a."""
+    return np.exp(-(a**2) / (2 * sigma**2))
+
+
+@pytest.fixture(scope="module")
+def pair():
+    """The same parallel beam, Gaussian and uniform (within the wall: nothing scraped)."""
+    return gaussian(), make_source(divergence=[0.0])
+
+
+def test_tail_beyond_the_wall_is_scraped(pair):
+    """The Gaussian beyond the 1 cm wall is scraped in the first step, so the beam left, and
+    the yield, are 1 - exp(-a^2 / 2 sigma^2) of the uniform beam's."""
+    g, u = pair
+    assert g.scrape_grid[0] == 0 and g.scrape_grid[-1] == pytest.approx(tail(1.0), rel=1e-12)
+    assert g.current_grid[-1] / u.current_grid[-1] == pytest.approx(1 - tail(1.0), rel=1e-12)
+    # The first step is part-scraped, a tiny difference over 100 steps
+    assert g.yield_total / u.yield_total == pytest.approx(1 - tail(1.0), rel=1e-3)
+
+
+def test_power_adds_up(pair):
+    g, _ = pair
+    assert g.wall_power > 0
+    total = g.deposited_power + g.wall_power + g.backstop_power
+    assert total == pytest.approx(g.beam_power_entry, rel=1e-12)
+    # The tail is scraped in the first step, at its middle's beam energy (here 0.4% below
+    # the entry energy)
+    assert g.wall_power == pytest.approx(tail(1.0) * g.beam_power_entry, rel=1e-2)
+    assert g.wall_power < tail(1.0) * g.beam_power_entry
+
+
+def test_edge_is_the_wall_or_six_sigma():
+    g = gaussian()
+    assert np.all(g.radius_grid == 1.0) and np.all(g.radius_mids_out == 1.0)
+    free = gaussian(wall_radius=[None])  # No wall: nothing scraped, cut off at 6 sigma
+    assert np.all(free.scrape_grid == 0)
+    assert np.all(free.radius_grid == pytest.approx(GAUSSIAN_EDGE_SIGMAS * SIGMA))
+
+
+def test_narrower_wall_downstream():
+    """A narrower second wall cuts the beam again, to the Gaussian left within it."""
+    g = gaussian(
+        length=[20.0, 30.0], pressure=[5.0, 5.0], temperature=[25.0, 25.0],
+        wall_radius=[1.0, 0.5], divergence=[0.0, 0.0], position_bins=[2, 3],
+        position_substeps=[5, 5],
+    )  # fmt: skip
+    assert g.scrape_grid[-1] == pytest.approx(tail(0.5), rel=1e-12)
+    assert list(g.radius_mids_out) == pytest.approx([1.0, 1.0] + [0.5] * 3, rel=1e-12)
+    sdef = g.get_mcnp_sdef()
+    assert "rad = fext = d3" in sdef and "ds3 S" in sdef
+    assert sdef.count(" A ") == 5  # One table for each output bin
+
+
+def test_radial_table():
+    """The table's density is r exp(-r^2/2 sigma^2); its integral to r is the cut-off
+    Gaussian's fraction within r."""
+    r, f = gaussian_radial_table(SIGMA, 1.0)
+    assert len(r) == GAUSSIAN_RADIAL_INTERVALS + 1 and r[0] == 0 and r[-1] == 1.0
+    cdf = np.concatenate(([0], np.cumsum((f[:-1] + f[1:]) / 2 * np.diff(r))))
+    exact = (1 - tail(r)) / (1 - tail(1.0))
+    np.testing.assert_allclose(cdf / cdf[-1], exact, atol=2e-4)
+
+
+def test_sdef_card():
+    sdef = gaussian().get_mcnp_sdef()
+    assert "Gaussian, sigma = 0.4 cm, cut off" in sdef
+    assert "  si3   A 0 99i 1\n" in sdef and "  sp3   0.00000e+00" in sdef
+    assert "rad = d3\n" in sdef  # One distribution: the edge is the same all along
+    card = [line for line in sdef.splitlines() if not line.startswith("c")]
+    assert max(map(len, card)) <= 80
+
+
+def test_outputs(tmp_path):
+    g = gaussian()
+    path = tmp_path / "source.h5"
+    g.write_hdf5(path)
+    with h5py.File(path) as f:
+        assert f.attrs["beam_profile"] == "gaussian"
+        assert f.attrs["beam_sigma"] == SIGMA and f.attrs["beam_sigma_units"] == "cm"
+        assert f["inputs/beam_profile"][()] == b"gaussian"
+    inputs = tomllib.loads(g.get_summary())["inputs"]
+    assert inputs["beam_profile"] == "gaussian" and inputs["beam_sigma"] == SIGMA
+    assert "beam_radius_entry" not in inputs
+    uniform = tomllib.loads(make_source().get_summary())["inputs"]
+    assert uniform["beam_profile"] == "uniform" and "beam_sigma" not in uniform
+
+
+@pytest.mark.parametrize(
+    "overrides, message",
+    [
+        (dict(divergence=[30.0]), "a Gaussian beam .* cannot diverge"),
+        (dict(beam_sigma=0.0), "beam_sigma must be positive"),
+        (dict(beam_radius_entry=0.2), "give one of beam_radius_entry .* and beam_sigma"),
+        (dict(beam_sigma=None), "give one of beam_radius_entry .* and beam_sigma"),
+    ],
+)
+def test_rejected(overrides, message):
+    with pytest.raises(ValueError, match=message):
+        gaussian(**overrides)
+
+
+def test_input_file(tmp_path):
+    """An input file gives one of beam_radius_entry and beam_sigma, with units."""
+    text = BASE_INPUT.replace('beam_radius_entry = "0.2 cm"', 'beam_sigma = "4 mm"')
+    text = text.replace('divergence = "30 mrad"', 'divergence = "0 mrad"')
+    path = tmp_path / "in.toml"
+    path.write_text(text + "\n[cases.a]\n")
+    source = load_input(path)["a"]["source"]
+    assert source["beam_sigma"] == pytest.approx(0.4) and source["beam_radius_entry"] is None
+    path.write_text(text + '\n[cases.a]\nbeam_radius_entry = "2 mm"\n')
+    source = load_input(path)["a"]["source"]  # The case's own setting wins over [defaults]
+    assert source["beam_radius_entry"] == pytest.approx(0.2) and source["beam_sigma"] is None
