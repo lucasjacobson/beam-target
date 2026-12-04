@@ -3154,8 +3154,9 @@ class BeamTarget:
         )  # fmt: skip
         ax_radius.set_ylabel(f"Radius [{_unit_label(L_unit)}]")
         top = np.nanmax(np.append(wall_radius, radius))  # (NaN: no wall, so none drawn)
-        ax_radius.set_ylim(0, 1.1 * top)
-        ax_radius.legend(loc="lower right")
+        # A Gaussian beam's longer legend gets room above the lines, which span the panel
+        ax_radius.set_ylim(0, (1.5 if self.beam_profile == "gaussian" else 1.1) * top)
+        ax_radius.legend(loc="best")
 
         current_grid, I_unit = self.in_units(self.current_grid_out, "current")
         ax_current.plot(x, current_grid)
@@ -3175,7 +3176,7 @@ class BeamTarget:
         ax_power.set_ylabel(f"Power deposited [W/{unit}]")
         ax_power.set_ylim(bottom=0)
         ax_power.legend(
-            loc="center left",
+            loc="best",  # Where it covers the least: the power can fall or rise along the beam
             title=f"Beam power {entry:.3g} {W_unit}\nTo the backstop: {backstop:.3g} {W_unit}",
             alignment="left",
         )
