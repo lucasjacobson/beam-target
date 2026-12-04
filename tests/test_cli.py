@@ -114,6 +114,7 @@ EXAMPLE_CASES = [
     "t_D2",
     "p_Be_thick",
     "DT50_gaussian",
+    "DT50_wobbled",
     "DT50_srim",
     "DT50_beam_stops",
     "DT50_find_length",

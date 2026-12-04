@@ -69,13 +69,34 @@ TO_CM_OR_EV = {
 GAUSSIAN_RADIAL_INTERVALS = 100
 
 
-def gaussian_radial_table(sigma, edge, intervals=GAUSSIAN_RADIAL_INTERVALS):
-    """Return (radii, densities): the radial probability density of a round Gaussian beam with
-    standard deviation sigma in each direction across it, cut off at the radius edge,
-    r exp(-r^2 / (2 sigma^2)) (not normalized), at evenly spaced radii from 0 to edge, to be
-    interpolated linearly in between."""
+def _i0e(x):
+    """The modified Bessel function I0(x) times exp(-x), for x >= 0, without overflow (np.i0
+    overflows above x = 700; the asymptotic series is used from 500 on, to 1e-9)."""
+    x = np.asarray(x, dtype=float)
+    small = x < 500
+    out = np.empty_like(x)
+    out[small] = np.i0(x[small]) * np.exp(-x[small])
+    big = x[~small]
+    out[~small] = (1 + 1 / (8 * big) + 9 / (128 * big**2)) / np.sqrt(2 * np.pi * big)
+    return out
+
+
+def gaussian_radial_density(r, sigma, wobble=0.0):
+    """The radial probability density (not normalized) of a round Gaussian beam with standard
+    deviation sigma in each direction across it, whose center is wobbled around a circle of
+    radius wobble: r J(r), with the time-averaged current density
+    J(r) = exp(-(r^2 + wobble^2) / (2 sigma^2)) I0(r wobble / sigma^2) / (2 pi sigma^2).
+    With no wobble, r exp(-r^2 / (2 sigma^2))."""
+    r = np.asarray(r, dtype=float)
+    x = r * wobble / sigma**2
+    return r * np.exp(-((r - wobble) ** 2) / (2 * sigma**2)) * _i0e(x)
+
+
+def gaussian_radial_table(sigma, edge, wobble=0.0, intervals=GAUSSIAN_RADIAL_INTERVALS):
+    """Return (radii, densities): gaussian_radial_density at evenly spaced radii from 0 to
+    edge, the radius where the beam is cut off, to be interpolated linearly in between."""
     r = np.linspace(0.0, edge, intervals + 1)
-    return r, r * np.exp(-(r**2) / (2 * sigma**2))
+    return r, gaussian_radial_density(r, sigma, wobble)
 
 
 def _unit_vector(direction):
@@ -183,8 +204,8 @@ def get_openmc_sources(path, direction=None, entry_position=None, backstop_posit
     - space: a cylinder along the beam axis, from the start to the end of the position bin,
       out to the beam edge radius over the bin (radius_mids, as in the SDEF card): uniform in
       area for a uniform beam, or for a Gaussian beam (beam_profile "gaussian") the round
-      Gaussian of standard deviation beam_sigma cut off at that edge, tabulated by
-      gaussian_radial_table.
+      Gaussian of standard deviation beam_sigma, wobbled around a circle of radius
+      beam_wobble_radius, cut off at that edge, tabulated by gaussian_radial_table.
     - angle: uniform in the cosine of the emission angle from the beam direction over the
       angle bin, and uniform in azimuth.
     - energy: the neutron spectrum of that position and angle, all reactions together, as a
@@ -224,8 +245,10 @@ def get_openmc_sources(path, direction=None, entry_position=None, backstop_posit
         radius = _read(hf, "radius_mids")  # cm
         # The beam profile across the beam (files before format_version 12: uniform)
         profile = str(hf.attrs.get("beam_profile", "uniform"))
-        if profile == "gaussian":  # Its standard deviation across the beam [cm]
-            sigma = hf.attrs["beam_sigma"] * TO_CM_OR_EV[str(hf.attrs["beam_sigma_units"])]
+        if profile == "gaussian":  # Its standard deviation and wobbling radius [cm]
+            to_cm = TO_CM_OR_EV[str(hf.attrs["beam_sigma_units"])]  # Units of both
+            sigma = hf.attrs["beam_sigma"] * to_cm
+            wobble = hf.attrs.get("beam_wobble_radius", 0.0) * to_cm  # Before format 13: 0
         cosines = np.cos(np.radians(hf["angle_grid"][()]))  # Decreasing
         reactions = sorted(
             key.removeprefix("neutrons_") for key in hf if key.startswith("neutrons_")
@@ -256,7 +279,7 @@ def get_openmc_sources(path, direction=None, entry_position=None, backstop_posit
     sources = []
     for i in range(len(x_grid) - 1):
         if profile == "gaussian":  # The Gaussian cut off at the beam edge (the wall)
-            r_table, density = gaussian_radial_table(sigma, radius[i])
+            r_table, density = gaussian_radial_table(sigma, radius[i], wobble)
             r = openmc.stats.Tabular(r_table, density, interpolation="linear-linear")
         else:
             r = openmc.stats.PowerLaw(a=0.0, b=radius[i], n=1)  # Uniform in area

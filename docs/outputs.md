@@ -41,7 +41,7 @@ The complete result, from which the other files can all be remade. Its file attr
 | `input_file` | The input file, when run from one |
 | `direction`, `entry_position`, `backstop_position` | Where the source was placed for the case: the beam direction, and the points where the beam enters and reaches the backstop [cm] |
 | `beam_profile` | `"uniform"` (a beam uniform across its edge radius) or `"gaussian"` (a round Gaussian cut off at its edge radius) |
-| `beam_sigma`, `beam_sigma_units` | For a Gaussian beam: its standard deviation in each direction across the beam |
+| `beam_sigma`, `beam_wobble_radius`, `beam_sigma_units` | For a Gaussian beam: its standard deviation in each direction across the beam, and the radius of the circle its center is wobbled around (0 for none), both in `beam_sigma_units` |
 | `warnings` | Open neutron channels that were not modeled, and regions whose position mesh is too coarse (empty if none) |
 
 Every dataset has a `units` attribute (the case's units, as in the text files), and those at
@@ -87,7 +87,7 @@ the backstop:
 |---|---|---|
 | `d1` | Position along the axis (`EXT`) | |
 | `d2` | Emission direction: cosine of the angle to `VEC`, the beam direction (left out for an isotropic source) | |
-| `d3` | Radius (`RAD`): uniform in area out to the beam edge radius, or for a Gaussian beam the Gaussian cut off there, tabulated as a density (`si3 A`) | Position, through distributions 101, 102, etc., when the beam diverges or a narrower wall cuts a Gaussian beam |
+| `d3` | Radius (`RAD`): uniform in area out to the beam edge radius, or for a Gaussian beam the Gaussian (wobbled or not) cut off there, tabulated as a density (`si3 A`) | Position, through distributions 101, 102, etc., when the beam diverges or a narrower wall cuts a Gaussian beam |
 | `d4` | Neutron energy (`ERG`) | Direction, through distributions 501, 502, etc. (one per angle bin) |
 
 - **Normalization.** MCNP tallies are per source neutron: multiply them by `yield_total` (in

@@ -109,6 +109,10 @@ OPTIONAL_CASE_SETTINGS = {
     # left out
     "beam_energy_backstop": None,
     "beam_direction": "-z",  # Beam direction in MCNP and OpenMC, see SDEF_DIRECTIONS
+    # For a Gaussian beam (beam_sigma), RADIUS values: the radius of the circle its center is
+    # wobbled around, and its own outer radius (all of the current within it)
+    "beam_wobble_radius": None,
+    "beam_max_radius": None,
     "stopping_power": "icru49",  # Stopping-power set, see STOPPING_POWERS
     # Nuclear-data libraries, searched in order for each target isotope: "drosg" (the built-in
     # two-body reactions), names of libraries defined in the user's configuration file (see
@@ -496,6 +500,12 @@ def load_input(path):
                 "yield_total": rate["yield_total"],
                 "beam_radius_entry": beam_shape["beam_radius_entry"],
                 "beam_sigma": beam_shape["beam_sigma"],
+                **{
+                    key: None
+                    if s[key] is None
+                    else _read_measure(where, key, s[key], RADIUS, units)
+                    for key in ("beam_wobble_radius", "beam_max_radius")
+                },
                 # [deg], rounded so that "3 deg" stays exactly 3 through the radians
                 "angle_bin_width": float(f"{np.degrees(angle_bin_width):.12g}"),
                 "energy_bin_width": measured["energy_bin_width"],

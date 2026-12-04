@@ -133,3 +133,94 @@ def test_input_file(tmp_path):
     path.write_text(text + '\n[cases.a]\nbeam_radius_entry = "2 mm"\n')
     source = load_input(path)["a"]["source"]  # The case's own setting wins over [defaults]
     assert source["beam_radius_entry"] == pytest.approx(0.2) and source["beam_sigma"] is None
+
+
+# --- Wobbled beams and a maximum radius -------------------------------------------------------
+
+
+def test_no_wobble_is_the_plain_gaussian():
+    r, f = gaussian_radial_table(SIGMA, 1.0)
+    r0, f0 = gaussian_radial_table(SIGMA, 1.0, wobble=0.0)
+    np.testing.assert_array_equal(f, f0)
+    np.testing.assert_allclose(f, r * tail(r), rtol=1e-15)
+    # The numerical fraction within a radius, for a tiny wobble, against the exact one
+    g = gaussian(beam_wobble_radius=1e-9)
+    radii = np.array([0.1, 0.4, 0.8, 1.2, 2.0, np.inf])
+    np.testing.assert_allclose(g.beam_radial_cdf(radii), 1 - tail(radii), atol=1e-8)
+
+
+@pytest.mark.parametrize("wobble", [0.2, 0.8, 3.0])
+def test_wobbled_profile(wobble):
+    """A Gaussian wobbled around a circle of radius r0 has <r^2> = r0^2 + 2 sigma^2; it peaks
+    near r0 when r0 is several sigma."""
+    edge = wobble + 12 * SIGMA
+    r, f = gaussian_radial_table(SIGMA, edge, wobble=wobble, intervals=20000)
+    mean_r2 = np.sum((f * r**2)[1:] + (f * r**2)[:-1]) / np.sum(f[1:] + f[:-1])
+    assert mean_r2 == pytest.approx(wobble**2 + 2 * SIGMA**2, rel=1e-6)
+    if wobble > 2 * SIGMA:
+        assert r[np.argmax(f)] == pytest.approx(wobble, abs=0.1 * SIGMA)
+
+
+def test_large_wobble_does_not_overflow():
+    """I0 overflows at 710; the table uses I0(x) exp(-x)."""
+    r, f = gaussian_radial_table(0.01, 10.0, wobble=5.0)
+    assert np.all(np.isfinite(f)) and r[np.argmax(f)] == pytest.approx(5.0, abs=0.1)
+
+
+def test_max_radius_renormalizes():
+    """All of the current lies within beam_max_radius: inside a wider wall nothing is
+    scraped, so the neutrons equal the uniform beam's; only where they start differs."""
+    g = gaussian(beam_wobble_radius=0.2, beam_max_radius=0.8)
+    u = make_source(divergence=[0.0])
+    assert np.all(g.scrape_grid == 0) and np.all(g.radius_mids_out == 0.8)
+    assert g.yield_total == pytest.approx(u.yield_total, rel=1e-12)
+    assert g.wall_power == 0
+
+
+def test_wall_inside_max_radius_scrapes():
+    """A wall inside beam_max_radius scrapes the part between them: 1 - F(a) / F(c)."""
+    g = gaussian(beam_wobble_radius=0.2, beam_max_radius=1.5)  # The wall is at 1 cm
+    F = g.beam_radial_cdf
+    assert g.scrape_grid[-1] == pytest.approx(1 - F(1.0) / F(1.5), rel=1e-9)
+    assert 0 < g.scrape_grid[-1] < 1 - F(1.0)  # Less than without the maximum radius
+    assert np.all(g.radius_mids_out == 1.0)
+
+
+def test_wobbled_outputs(tmp_path):
+    g = gaussian(beam_wobble_radius=0.25, beam_max_radius=0.9)
+    sdef = g.get_mcnp_sdef()
+    assert "sigma = 0.4 cm, wobbled at 0.25 cm, cut off" in sdef and "A 0 99i 0.9\n" in sdef
+    path = tmp_path / "source.h5"
+    g.write_hdf5(path)
+    with h5py.File(path) as f:
+        assert f.attrs["beam_wobble_radius"] == 0.25
+    inputs = tomllib.loads(g.get_summary())["inputs"]
+    assert inputs["beam_wobble_radius"] == 0.25 and inputs["beam_max_radius"] == 0.9
+    plain = tomllib.loads(gaussian().get_summary())["inputs"]
+    assert plain["beam_wobble_radius"] == 0.0 and "beam_max_radius" not in plain
+
+
+@pytest.mark.parametrize(
+    "overrides, message",
+    [
+        (dict(beam_wobble_radius=-0.1), "beam_wobble_radius must not be negative"),
+        (dict(beam_max_radius=0.0), "beam_max_radius must be positive"),
+        (dict(beam_sigma=None, beam_radius_entry=0.2, beam_wobble_radius=0.1),
+         "beam_wobble_radius and beam_max_radius are for a Gaussian beam"),
+        (dict(beam_sigma=None, beam_radius_entry=0.2, beam_max_radius=0.5),
+         "beam_wobble_radius and beam_max_radius are for a Gaussian beam"),
+    ],
+)  # fmt: skip
+def test_wobble_and_max_radius_rejected(overrides, message):
+    with pytest.raises(ValueError, match=message):
+        gaussian(**overrides)
+
+
+def test_wobble_and_max_radius_in_input_file(tmp_path):
+    text = BASE_INPUT.replace('beam_radius_entry = "0.2 cm"', 'beam_sigma = "4 mm"')
+    text = text.replace('divergence = "30 mrad"', 'divergence = "0 mrad"')
+    path = tmp_path / "in.toml"
+    path.write_text(text + '\n[cases.a]\nbeam_wobble_radius = "3 mm"\nbeam_max_radius = "0.9 cm"\n')
+    source = load_input(path)["a"]["source"]
+    assert source["beam_wobble_radius"] == pytest.approx(0.3)
+    assert source["beam_max_radius"] == pytest.approx(0.9)

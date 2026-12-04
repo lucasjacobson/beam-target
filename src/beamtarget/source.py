@@ -70,7 +70,7 @@ from .nuclear import (
     parse_atom,
     two_body_energy_range,
 )
-from .openmc_source import gaussian_radial_table
+from .openmc_source import gaussian_radial_density, gaussian_radial_table
 from .parallel import in_parallel
 from .units import (
     DEFAULT_UNITS,
@@ -132,8 +132,8 @@ SRIM_ISOTOPE_TABLES = {(1, 2): "D", (1, 3): "T", (2, 3): "He3"}
 
 # Decimal places for the beam radii in the SDEF card [cm]
 SDEF_RADIUS_DECIMALS = 5
-# A Gaussian beam with no wall to cut it off is cut off this many standard deviations from
-# its axis, where 1.5e-8 of it is left out
+# A Gaussian beam with no wall or maximum radius to cut it off is cut off this many standard
+# deviations beyond its wobbling radius, where 1.5e-8 of it (with no wobble) is left out
 GAUSSIAN_EDGE_SIGMAS = 6.0
 # Longest line of summary.toml before a list of strings is written one item per line
 SUMMARY_LINE_LENGTH = 100
@@ -141,7 +141,7 @@ SUMMARY_LINE_LENGTH = 100
 SURFACE_MAX_CELLS = 300
 
 # Version of the HDF5 output layout; increase it whenever the layout changes
-HDF5_FORMAT_VERSION = 12
+HDF5_FORMAT_VERSION = 13
 # Internal position steps per output position bin, unless a region gives its own
 POSITION_SUBSTEPS = 10
 # Position-mesh check (see check_position_mesh): warn if two-body lines move more than
@@ -851,6 +851,10 @@ class BeamTarget:
             it, instead of a uniform one (beam_radius_entry None). It cannot diverge, and the
             walls cut it off: the part beyond the narrowest wall met so far is scraped (see
             calculate_scraping).
+        beam_wobble_radius: For a Gaussian beam: the radius [cm] of the circle its center is
+            wobbled around (the time average is used); None or 0 for none.
+        beam_max_radius: For a Gaussian beam: its own outer radius [cm], within which all of
+            the current lies (the profile is renormalized there, not scraped); None for none.
     """
 
     def __init__(
@@ -870,6 +874,8 @@ class BeamTarget:
         nuclear_data=None,
         units=None,
         beam_sigma=None,
+        beam_wobble_radius=None,
+        beam_max_radius=None,
     ):
         t0 = time.time()
 
@@ -899,6 +905,8 @@ class BeamTarget:
         self.beam_radius_entry = None if beam_radius_entry is None else float(beam_radius_entry)
         self.beam_sigma = None if beam_sigma is None else float(beam_sigma)
         self.beam_profile = "uniform" if self.beam_sigma is None else "gaussian"
+        self.beam_wobble_radius = None if beam_wobble_radius is None else float(beam_wobble_radius)
+        self.beam_max_radius = None if beam_max_radius is None else float(beam_max_radius)
         self.angle_bin_width = float(angle_bin_width)
         self.energy_bin_width = float(energy_bin_width)
         self.data_dir = DEFAULT_DATA_DIR if data_dir is None else str(data_dir)
@@ -1070,6 +1078,10 @@ class BeamTarget:
         require(np.all(walls > 0), "wall radii must be positive")
         require(np.all(self.divergence >= 0), "divergences must not be negative")
         if self.beam_profile == "uniform":
+            require(
+                self.beam_wobble_radius is None and self.beam_max_radius is None,
+                "beam_wobble_radius and beam_max_radius are for a Gaussian beam (beam_sigma)",
+            )
             require(self.beam_radius_entry > 0, "beam_radius_entry must be positive")
             require(
                 np.isnan(self.wall_radius[0]) or self.wall_radius[0] >= self.beam_radius_entry,
@@ -1078,6 +1090,14 @@ class BeamTarget:
             )
         else:
             require(self.beam_sigma > 0, "beam_sigma must be positive")
+            require(
+                self.beam_wobble_radius is None or self.beam_wobble_radius >= 0,
+                "beam_wobble_radius must not be negative",
+            )
+            require(
+                self.beam_max_radius is None or self.beam_max_radius > 0,
+                "beam_max_radius must be positive",
+            )
             require(
                 np.all(self.divergence == 0),
                 "a Gaussian beam (beam_sigma) cannot diverge: set every region's divergence to 0",
@@ -1657,22 +1677,46 @@ class BeamTarget:
         self.radius_mids_out = np.sqrt(condense(rsq_mids))
         self.scrape_mids_out = condense(self.scrape_mids)
 
+    def beam_radial_cdf(self, r):
+        """The fraction of a Gaussian beam (beam_sigma, wobbled around beam_wobble_radius)
+        within radius r of the axis, before any cut: 1 - exp(-r^2 / (2 sigma^2)) with no
+        wobble, otherwise its radial density (gaussian_radial_density) integrated
+        numerically. Accepts np.inf."""
+        sigma, wobble = self.beam_sigma, self.beam_wobble_radius or 0.0
+        r = np.asarray(r, dtype=float)
+        if wobble == 0:
+            return -np.expm1(-(r**2) / (2 * sigma**2))
+        if not hasattr(self, "_radial_cdf_table"):  # 100000 steps: within 1e-8
+            grid = np.linspace(0.0, wobble + 12 * sigma, 100001)
+            f = gaussian_radial_density(grid, sigma, wobble)
+            cdf = np.concatenate(([0.0], np.cumsum((f[:-1] + f[1:]) / 2 * np.diff(grid))))
+            self._radial_cdf_table = (grid, cdf / cdf[-1])
+        grid, cdf = self._radial_cdf_table
+        return np.interp(r, grid, cdf, right=1.0)
+
     def _gaussian_scraping(self, wall_mids):
-        """Scraping of a Gaussian beam (beam_sigma), which does not diverge: the walls cut it
-        off. Its part beyond the narrowest wall radius a met so far is scraped, a fraction
-        exp(-a^2 / (2 sigma^2)), and the part left is the Gaussian cut off at a. The beam
-        enters whole (the entry point has no wall), so the part beyond the first wall is
-        scraped in the first step, with its power deposited on that wall. The beam edge radius
-        (radius_grid), where the neutrons are made, is the cut-off radius from the entry point
-        on (that of the first wall there, not of the beam as it enters), or
-        GAUSSIAN_EDGE_SIGMAS standard deviations where no wall has cut the beam."""
-        sigma = self.beam_sigma
+        """Scraping of a Gaussian beam (beam_sigma, wobbled around beam_wobble_radius), which
+        does not diverge: the walls cut it off. All of the beam current lies within its own
+        maximum radius c (beam_max_radius, if given: the profile is renormalized there). Its
+        part beyond the narrowest wall radius a met so far is scraped, a fraction
+        1 - F(min(a, c)) / F(c) (F: beam_radial_cdf), and the part left is the profile cut off
+        at min(a, c). The beam enters whole (the entry point has no wall), so the part beyond
+        the first wall is scraped in the first step, with its power deposited on that wall.
+        The beam edge radius (radius_grid), where the neutrons are made, is that cut-off
+        radius from the entry point on (with the first wall there, not as the beam enters),
+        or GAUSSIAN_EDGE_SIGMAS standard deviations beyond the wobbling radius where nothing
+        cuts the beam."""
+        sigma, wobble = self.beam_sigma, self.beam_wobble_radius or 0.0
+        top = np.inf if self.beam_max_radius is None else self.beam_max_radius
+        whole = self.beam_radial_cdf(top)
         cut = np.minimum.accumulate(np.append(np.inf, wall_mids))  # Narrowest wall so far
-        self.scrape_grid = np.exp(-(cut**2) / (2 * sigma**2))
-        edge = np.minimum(cut[1:], GAUSSIAN_EDGE_SIGMAS * sigma)
+        cut = np.minimum(cut, top)
+        self.scrape_grid = 1 - self.beam_radial_cdf(cut) / whole
+        self.scrape_grid[cut >= top] = 0.0  # Exactly
+        edge = np.minimum(cut[1:], wobble + GAUSSIAN_EDGE_SIGMAS * sigma)
         self.radius_grid = np.append(edge[0], edge)
         cut_mid = np.minimum(cut[:-1], wall_mids)  # At the middle of each step
-        self.kept_step_mids = 1 - np.exp(-(cut_mid**2) / (2 * sigma**2))
+        self.kept_step_mids = self.beam_radial_cdf(cut_mid) / whole
 
     def calculate_attenuation(self):
         """Work out how much of the beam is lost to nuclear reactions on the way.
@@ -2332,6 +2376,23 @@ class BeamTarget:
                         *self.in_units(self.beam_sigma, "radius"),
                     )
                 ),
+            ]
+            + (
+                [
+                    (
+                        "beam_wobble_radius",
+                        *self.in_units(self.beam_wobble_radius or 0.0, "radius"),
+                    ),
+                ]
+                if self.beam_profile == "gaussian"
+                else []
+            )
+            + (
+                [("beam_max_radius", *self.in_units(self.beam_max_radius, "radius"))]
+                if self.beam_max_radius is not None
+                else []
+            )
+            + [
                 (
                     "wall_radius",
                     self.in_units(self.wall_radius, "radius")[0],
@@ -2405,7 +2466,9 @@ class BeamTarget:
             if self.beam_profile == "gaussian":  # Cut off at the beam edge (radius_mids)
                 sigma, unit = self.in_units(self.beam_sigma, "radius")
                 hf.attrs["beam_sigma"] = sigma
-                hf.attrs["beam_sigma_units"] = unit
+                hf.attrs["beam_sigma_units"] = unit  # Also of beam_wobble_radius
+                wobble = self.in_units(self.beam_wobble_radius or 0.0, "radius")[0]
+                hf.attrs["beam_wobble_radius"] = wobble
             hf.attrs["entry_position"] = entry
             hf.attrs["backstop_position"] = backstop
             for key, value in (run_info or {}).items():
@@ -2593,14 +2656,19 @@ class BeamTarget:
             edge = f"{r:.{SDEF_RADIUS_DECIMALS}f}".rstrip("0").rstrip(".")
             if not gaussian:
                 return f"  si{sid:<3d} 0 {edge}"
-            radii, density = gaussian_radial_table(self.beam_sigma, r)
+            radii, density = gaussian_radial_table(self.beam_sigma, r, self.beam_wobble_radius or 0)
             # The radii are evenly spaced from 0 to the edge: MCNP's "ni" fills them in
             text = f"  si{sid:<3d} A 0 {len(radii) - 2}i {edge}"
             return text + f"\n  sp{sid:<3d}" + _format_values(density / density.max(), ".5e", 6)
 
         s += "c\n"
         if gaussian:
-            s += f"  sc3   Radial distribution: Gaussian, sigma = {self.beam_sigma:.6g} cm, cut off\n"
+            wobble = self.beam_wobble_radius or 0.0
+            s += (
+                f"  sc3   Radial distribution: Gaussian, sigma = {self.beam_sigma:.6g} cm"
+                + (f", wobbled at {wobble:.6g} cm" if wobble else "")
+                + ", cut off\n"
+            )
         else:
             s += "  sc3   Radial distribution\n"
         if divergent:
@@ -3063,16 +3131,27 @@ class BeamTarget:
 
         radius, L_unit = self.in_units(self.radius_grid_out, "radius")
         wall_radius = self.in_units(self.wall_radius, "radius")[0]
-        if self.beam_profile == "gaussian":  # The edge is where the walls cut the Gaussian off
+        # The beam edge is drawn wider, under the wall, so that both show where they are equal
+        if self.beam_profile == "gaussian":  # The edge: where the beam is cut off
             sigma = self.in_units(self.beam_sigma, "radius")[0]
-            ax_radius.plot(x, radius, label="Beam edge (cut off)")
-            ax_radius.axhline(sigma, color="C1", linestyle="--", label=f"σ = {sigma:.3g}")
+            unit = _unit_label(L_unit)
+            ax_radius.plot(x, radius, linewidth=4, alpha=0.6, label="Beam edge (cut off)")
+            ax_radius.axhline(sigma, color="C1", linestyle="--", label=f"σ = {sigma:.3g} {unit}")
+            if self.beam_wobble_radius:
+                wobble = self.in_units(self.beam_wobble_radius, "radius")[0]
+                ax_radius.axhline(
+                    wobble,
+                    color="C2",
+                    linestyle=":",
+                    label=f"Wobbling radius = {wobble:.3g} {unit}",
+                )
         else:
-            ax_radius.plot(x, radius, label="Beam edge")
+            ax_radius.plot(x, radius, linewidth=4, alpha=0.6, label="Beam edge")
         region_edges = np.append(0, np.cumsum(self.length)) * scale
         ax_radius.stairs(
-            wall_radius, region_edges, baseline=None, color="k", linewidth=1.5, label="Wall"
-        )
+            wall_radius, region_edges, baseline=None, color="k", linewidth=1.5, label="Wall",
+            zorder=3,
+        )  # fmt: skip
         ax_radius.set_ylabel(f"Radius [{_unit_label(L_unit)}]")
         top = np.nanmax(np.append(wall_radius, radius))  # (NaN: no wall, so none drawn)
         ax_radius.set_ylim(0, 1.1 * top)

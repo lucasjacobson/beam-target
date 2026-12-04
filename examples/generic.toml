@@ -36,7 +36,9 @@ regions           = ["chamber"]
 beam_energy_entry = "300 keV"
 beam_current      = "50 mA"
 beam_radius_entry = "0.2 cm"  # beam radius where it enters the first region (a uniform beam)
-# or, for a round Gaussian beam, beam_sigma (its standard deviation across the beam)
+# or, for a round Gaussian beam, beam_sigma (its standard deviation across the beam), with
+# optionally beam_wobble_radius (its center wobbled around a circle) and beam_max_radius (its
+# own outer radius, within which all of the current lies)
 
 # Angle and energy mesh (the position mesh belongs to each region)
 angle_bin_width   = "3 deg"  # "180 deg" gives an isotropic source
@@ -220,6 +222,14 @@ regions           = [
 [cases.DT50_gaussian]
 beam_sigma = "1.5 cm"  # replaces beam_radius_entry from [defaults]
 regions    = [{ use = "chamber", divergence = "0 mrad" }]
+
+# A Gaussian beam whose center is wobbled around a 0.8 cm circle (the time average is used), all
+# of it within 3 cm of the axis: inside the 4 cm wall, so nothing is scraped
+[cases.DT50_wobbled]
+beam_sigma         = "1 cm"
+beam_wobble_radius = "0.8 cm"
+beam_max_radius    = "3 cm"
+regions            = [{ use = "chamber", divergence = "0 mrad" }]
 
 # --- Physics ---------------------------------------------------------------------------------
 

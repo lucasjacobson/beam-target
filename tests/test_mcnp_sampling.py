@@ -129,6 +129,12 @@ CASES = {
         ),
         "+y", "entry_position", (1.0, 2.0, 3.0),
     ),
+    # A wobbled Gaussian beam, all of it within its maximum radius (renormalized, not scraped)
+    "gaussian_wobbled": (
+        dict(beam_radius_entry=None, beam_sigma=0.3, beam_wobble_radius=0.25,
+             beam_max_radius=0.7, divergence=[0.0]),
+        "+z", "entry_position", (0.0, 0.0, 0.0),
+    ),
 }  # fmt: skip
 
 
@@ -204,12 +210,11 @@ def sampled(request, tmp_path_factory):
 def radial_fraction(s, rho, R):
     """The fraction of the beam within radius rho of the axis, of a beam whose edge is R:
     uniform on [0, 1] for particles sampled from the right radial distribution. For a uniform
-    beam (rho/R)^2; for a Gaussian one cut off at R, (1 - g(rho)) / (1 - g(R)), with
-    g(r) = exp(-r^2 / (2 sigma^2))."""
+    beam (rho/R)^2; for a Gaussian one (wobbled or not) cut off at R, F(rho) / F(R), with F
+    its fraction within a radius (beam_radial_cdf)."""
     if s.beam_profile == "uniform":
         return (rho / R) ** 2
-    sigma = s.beam_sigma
-    return np.expm1(-(rho**2) / (2 * sigma**2)) / np.expm1(-(R**2) / (2 * sigma**2))
+    return s.beam_radial_cdf(rho) / s.beam_radial_cdf(R)
 
 
 def _total(s, axes):

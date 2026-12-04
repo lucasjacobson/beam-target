@@ -163,7 +163,9 @@ including:
   necessarily conservative: it scrapes more than a centrally peaked beam, but less than a
   hollow one. A round Gaussian beam (`beam_sigma`, its standard deviation across the beam)
   must not diverge; the walls cut it off, and the part beyond the narrowest wall met so far is
-  scraped. Only the neutrons' birth positions and the scraping depend on the profile.
+  scraped. Its center can be wobbled around a circle (`beam_wobble_radius`; the time average
+  is used), and it can have its own outer radius (`beam_max_radius`), within which all of the
+  current lies. Only the neutrons' birth positions and the scraping depend on the profile.
 - **Compounds and mixtures** stop the beam as the sum of their atoms (Bragg additivity). SRIM's
   compound corrections (for water vapor, CO₂, air, etc.) are not applied, a few-percent
   effect for such additives; there are none for D/T gas or metal hydrides.
