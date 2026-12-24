@@ -16,6 +16,9 @@ from beamtarget.webview import surface_page
 
 ENDFB, FENDL, TENDL = "ENDF-B-VIII.1", "FENDL-3.2c", "TENDL-2025"
 LIB_BE = str(LIBRARIES / ENDFB)  # Its beryllium files are not compressed
+# The two evaluations with photons in MF=12 to 15
+HE3_LI7 = LIBRARIES / ENDFB / "helium3s" / "h-003_Li_007.endf"
+P_T = LIBRARIES / ENDFB / "protons" / "p-001_H_003.endf"
 
 # MCNP 6.3 with the same evaluation (its .32h data): photons created by proton reactions
 # ("tabular sampling") per 30 MeV proton in thick 12C, with a 1.3% statistical error
@@ -304,14 +307,73 @@ def test_isotope_without_the_particle_warns():
     assert any("no photon data for channels making up" in w for w in s.warnings)
 
 
-def test_first_evaluation_with_the_particle_is_used(library):
-    """3He + 7Li: ENDF/B gives its photons in MF=12, which is not read, so TENDL is used."""
-    s = thick(LI7, "helion", 15.0, [library(ENDFB), library(TENDL)], "photon")
+def test_first_evaluation_with_the_particle_is_used(library, tmp_path):
+    """An evaluation whose photons are in a form that is not read is passed over for the next
+    library's, saying why."""
+    directory = tmp_path / "library" / "helium3s"
+    directory.mkdir(parents=True)
+    text = HE3_LI7.read_text()
+    head = " 3.007000+3 6.955734+0          1          0          1          0"
+    line = next(x for x in text.splitlines() if x.startswith(head) and x[70:75] == "12802")
+    changed = line.replace("          1          0          1", "          2          0          1")
+    (directory / HE3_LI7.name).write_text(text.replace(line, changed))
+    s = thick(LI7, "helion", 15.0, [str(tmp_path / "library"), library(TENDL)], "photon")
     (reaction,) = s.reactions.values()
     assert reaction.path.endswith("h-Li007.tendl")
-    assert "MF=12" in s.unread_data[(3, 7)][0]
-    neutrons = thick(LI7, "helion", 15.0, [library(ENDFB), library(TENDL)], "neutron")
-    assert next(iter(neutrons.reactions.values())).path.endswith("h-003_Li_007.endf")
+    assert "LO=2" in s.unsupported_data[(3, 7)][0]
+    assert any("not supported" in w and "LO=2" in w and "TENDL-2025" in w for w in s.warnings)
+    s = thick(LI7, "helion", 15.0, [library(ENDFB), library(TENDL)], "photon")
+    assert next(iter(s.reactions.values())).path.endswith("h-003_Li_007.endf")
+
+
+def test_photon_lines_from_multiplicities():
+    """3He + 7Li -> 4He + 6Li*(3.56 MeV): one 3.562 MeV photon per reaction (MF=12, LF=2),
+    isotropic and shifted by the motion of the center of mass."""
+    x = ParticleProduction(HE3_LI7, "photon")
+    (channel,) = x.channels
+    assert channel.mt == 802
+    assert x.production_cross_section(15.0) == pytest.approx(channel.xs(15e6)[0], rel=1e-12)
+    edges = np.arange(0.0, 4.0001, 0.005)  # Lines are binned from 0, as every case does
+    out, total = x.lab_spectrum(15.0, np.linspace(0, 180, 181), edges)
+    assert out.sum() == pytest.approx(total, rel=1e-12)
+    beta, gamma = x._boost(15.0)
+    mids = (edges[1:] + edges[:-1]) / 2
+    for row, cosine in ((0, 1.0), (90, np.cos(np.radians(90.5))), (179, -1.0)):
+        expected = 3.562 / (gamma * (1 - beta * cosine))
+        assert np.average(mids, weights=out[row]) == pytest.approx(expected, abs=0.005)
+    assert ParticleProduction(HE3_LI7, "alpha").channels  # Read as before
+
+
+@pytest.mark.parametrize("E", [0.1, 5.0, 20.0])
+def test_capture_photon_follows_the_kinematics(E):
+    """T(p,g)4He: one photon per capture, at the energy of the two-body kinematics (the file's
+    own spectrum, in MF=15, is 1.2 MeV too high at 20 MeV)."""
+    x = ParticleProduction(P_T, "photon")
+    (channel,) = x.channels
+    assert channel.mt == 102 and channel.law == 2
+    angles, edges = np.linspace(0, 180, 181), np.arange(18.0, 38.0001, 0.01)
+    out, total = x.lab_spectrum(E, angles, edges)
+    assert total == pytest.approx(channel.xs(E * 1e6)[0], rel=1e-9)
+    m_p, m_t, m_a = nuclear_mass(1, 1), nuclear_mass(1, 3), nuclear_mass(2, 4)
+    energy, momentum = E + m_p + m_t, np.sqrt(E * (E + 2 * m_p))
+    mids = (edges[1:] + edges[:-1]) / 2
+    for row in (0, 45, 90, 135, 179):
+        cosine = np.cos(np.radians(row + 0.5))
+        expected = (energy**2 - momentum**2 - m_a**2) / (2 * (energy - momentum * cosine))
+        assert np.average(mids, weights=out[row]) == pytest.approx(expected, abs=0.01)
+
+
+def test_capture_photons_of_a_tritium_target():
+    """The whole calculation: 5 MeV protons through tritium gas."""
+    region = Region(dt_gas(1.0), length=10.0, pressure=1e5, temperature=300.0, position_bins=5)
+    s = thick(
+        None, "proton", 5.0, [LIB_BE], "photon", regions=[region], beam_energy_backstop=None
+    )  # fmt: skip
+    assert s.reactions_present() == ["pT_xg"]
+    atoms = 2 * 1e5 / (1.380649e-23 * 300.0) * 1e-6 * 10.0  # T atoms/cm2
+    sigma = ParticleProduction(P_T, "photon").production_cross_section(4.99)
+    assert s.yield_total / s.particle_rate == pytest.approx(atoms * sigma * 1e-24, rel=0.01)
+    assert 22.8 * MEV < s.mean_neutron_energy() < 24.2 * MEV
 
 
 # --- Outputs ---------------------------------------------------------------------------------

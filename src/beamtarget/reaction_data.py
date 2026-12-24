@@ -155,8 +155,6 @@ class ReactionData:
                         continue
                     if not neutrons and not reaction.production.channels:
                         why = f"{path} gives no {self.particle.plural}"
-                        if self.particle.name == "photon" and reaction.production.other_photons:
-                            why = f"{path} gives photons in MF=12 or 13, which are not read"
                         self.unread_data.setdefault(za, []).append(why)
                         without = without or reaction
                         continue

@@ -30,8 +30,10 @@ Supported distributions (ENDF-102 section 6.2):
 Photons (LAW=1, or LAW=2 for a capture to one level) can have discrete lines as well as a
 continuum (ND > 0). They come from levels, at fixed energies, so they are mixed between
 incident energies as the evaluation says (INT=1, 2 or 22), and lines are never stretched; they
-are converted to the lab exactly (see ParticleProduction._bin_photons). Photon data in the
-older form (MF=12 to 15, in a few ENDF/B files) are not read.
+are converted to the lab exactly (see ParticleProduction._bin_photons). Of the older form of
+photon data (MF=12 to 15), what the two charged-particle files that have it use is read, and
+anything else refused: isotropic photons given by their multiplicities, as discrete lines or
+as the photon of a radiative capture (see ParticleProduction._read_multiplicities).
 
 Between tabulated incident energies, distributions are mixed linearly (INT=2) or by unit base
 (INT=22: each stretched to the outgoing-energy range at the wanted energy). Continuum (LAW=1)
@@ -641,8 +643,7 @@ class ParticleProduction:
     (projectile mass / neutron mass), emax [MeV] (top of the evaluation), channels (list of
     _Channel), nonelastic (Tabulated [b] vs incident energy [eV]), channel_sum (the same,
     summed over the explicit channels; less than nonelastic if channels are missing),
-    elastic_only (whether the file gives elastic scattering and no reactions), other_photons
-    (whether it has photon data in MF=12 or 13, which are not read), path.
+    elastic_only (whether the file gives elastic scattering and no reactions), path.
     """
 
     def __init__(self, path, particle="neutron"):
@@ -677,12 +678,16 @@ class ParticleProduction:
             if mt == 2 or (mt == 4 and has_levels):  # Elastic; or a sum of the level channels
                 continue
             self.channels.extend(self._read_channels(mt, sections[(6, mt)], mf3))
+        if particle == "photon":
+            in_mf6 = {c.mt for c in self.channels}
+            for mf, mt in sorted(sections):
+                if mf in (12, 13) and mt not in in_mf6:
+                    self.channels.extend(self._read_multiplicities(mf, mt, sections, mf3))
         # A sum (such as MT=103) whose parts give the particle too would count it twice
         giving = {c.mt for c in self.channels}
         self.channels = [
             c for c in self.channels if not (c.mt in SUMS and giving & set(SUMS[c.mt]))
         ]
-        self.other_photons = any(mf in (12, 13) for mf, _ in sections)
 
         self.parts = {
             mt: xs
@@ -764,6 +769,71 @@ class ParticleProduction:
         data = self._read_law2(r, mt)
         r.i = here
         return data
+
+    def _read_multiplicities(self, mf, mt, sections, mf3):
+        """Return a _Channel for each photon of a reaction whose photons are in MF=12, 14 and 15
+        (ENDF-102 chapters 12, 14 and 15) instead of MF=6.
+
+        A discrete photon (LF=2) is a line at its energy in the center of mass, like the lines
+        of LAW=1. The photon of a radiative capture (MT=102) is given as a continuous spectrum
+        (LF=1, in MF=15), which can only hold it as a narrow peak at each tabulated incident
+        energy: ENDF/B-VIII.1's p + T has two, at 100 eV and 20 MeV, the second 1.2 MeV above
+        what the reaction can give. It is calculated from the kinematics and Q value instead,
+        as a two-body reaction to the ground state.
+        """
+
+        def refuse(what):
+            raise NotImplementedError(f"{self.path}: MT={mt} photons (MF={mf}) {what}")
+
+        if mf != 12:
+            refuse("are given by production cross sections, which are not supported")
+        if mt not in mf3:
+            refuse("have no cross section")
+        r = _Records(sections[(12, mt)])
+        head = r.cont()
+        if int(head[2]) != 1:
+            refuse(f"use LO={int(head[2])}; only 1 (multiplicities) is supported")
+        if (14, mt) not in sections or int(_Records(sections[(14, mt)]).cont()[2]) != 1:
+            refuse("are not isotropic (LI=1 in MF=14), which is all that is supported")
+        _, qi, xs = mf3[mt]
+        count = int(head[4])
+        if count > 1:
+            r.tab1()  # The sum of the photons that follow
+        channels = []
+        for _ in range(count):
+            c, yield_ = r.tab1()
+            energy, primary, kind = c[0] / 1e6, int(c[2]) == 2, int(c[3])
+            if kind == 2 and not primary:
+                none = np.zeros((1, 0))
+                line = _Continuum(np.array([energy]), np.ones(1), 1, "isotropic", none)
+                dist = _Continuum(np.zeros(0), np.zeros(0), 1, "isotropic", none[:0], line)
+                law, incident = 1, np.array([xs.x[0] / 1e6])
+            elif kind == 1 and mt == 102 and count == 1 and self._one_peak(sections, mt):
+                law, incident, dist = 2, np.array([xs.x[0] / 1e6]), _TwoBody(0, [])
+            else:
+                refuse("are neither discrete lines nor the one photon of a radiative capture")
+            channels.append(_Channel(mt, law, xs, yield_, "cm", incident, [dist], False, q=qi))
+        return channels
+
+    @staticmethod
+    def _one_peak(sections, mt):
+        """Whether every spectrum of an MF=15 section is one peak narrower than 1% of its
+        energy: a single photon energy, as in the capture to one level."""
+        if (15, mt) not in sections:
+            return False
+        r = _Records(sections[(15, mt)])
+        if int(r.cont()[4]) != 1:
+            return False
+        c, _ = r.tab1()
+        if int(c[3]) != 1:  # LF
+            return False
+        c, _, _ = r.tab2()
+        for _ in range(int(c[5])):
+            _, g = r.tab1()
+            x = g.x[np.flatnonzero(g.y > 0)]
+            if len(x) == 0 or g.x[-1] - g.x[0] > 0.01 * x[-1]:
+                return False
+        return True
 
     def _incident_interpolation(self, codes, mt):
         if set(codes) <= {2}:

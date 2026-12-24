@@ -28,7 +28,7 @@ is funded by SHINE Technologies.
   evaluation) are split exactly at the bin edges, so they need no internal angle mesh.
 - **Photons and light ions:** `particle = "photon"` (or `"proton"`, `"deuteron"`, `"triton"`,
   `"helion"`, or `"alpha"`) in a case gives the source of that particle instead, from evaluated
-  data. Photon lines are Doppler shifted and broadened by the recoil's motion.
+  data. Photon lines are Doppler shifted by the motion of the center of mass.
 - **Solving for a setting:** give the beam energy wanted at the backstop, and the code finds
   a region's length, pressure, or density; give the neutron yield wanted, and it finds the
   beam current.

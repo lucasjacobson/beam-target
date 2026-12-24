@@ -441,6 +441,15 @@ production: every channel of the beam's reactions that lists it, merged into one
 - **Photons** are read from MF=6 (LAW=1, continuum and discrete lines, and LAW=2), and shifted
   from the center-of-mass frame to the lab exactly within each angle bin. They are mixed between
   incident energies as the evaluation says, since a photon line stays at its energy.
+- **The older photon format** (MF=12-15) is read in the forms its only two charged-particle files
+  use, both in ENDF/B-VIII.1 (³He + ⁷Li, a 3.562 MeV line, and p + T, the capture photon of about
+  20 MeV); others are refused, with a warning. The T(p,γ)⁴He photon gets its energy from the
+  kinematics and Q value, as the file's spectrum is 1.2 MeV too high for 20 MeV protons. It is
+  isotropic in the center of mass, as the file gives it; the real one is not.
+- **Doppler broadening** by the emitting nucleus's own recoil in the center of mass is left out,
+  since the evaluations give photons without it. For a level that decays in flight it can exceed
+  the shift that is included: the 3.56 MeV line of ⁶Li would spread over up to ±0.16 MeV in
+  ⁹Be(p,α) with 18 MeV protons, and ±0.19 MeV in ⁷Li(³He,α) with 15 MeV ³He.
 - **Light ions** include the undetected partner of a two-body channel (LAW=4), going the
   opposite way, and all the particles of a phase-space breakup (LAW=6), such as the protons of
   D(p,np)H.
@@ -450,8 +459,7 @@ production: every channel of the beam's reactions that lists it, merged into one
   particle, in favor of the next library's. If none gives it, the first evaluation still
   sets the beam's nuclear losses, and a warning says that the particle is missing.
 - **Many evaluations give no photons:** none of ENDF/B-VIII.1's for alphas, and few of its files
-  for light targets. In ENDF/B, p + T and ³He + ⁷Li give photons in MF=12-15, which are not read
-  (with a warning). Some files give photons for only part of their channels: the warning gives
+  for light targets. Some files give photons for only part of their channels: the warning gives
   the share of the non-elastic cross section without them (7% for 18 MeV p + ⁹Be).
 - **Evaluated line energies** can be coarse or wrong. FENDL-3.2c's p + ¹²C puts the 4.44 MeV line
   of ¹²C in a 4.625-4.875 MeV bin at higher beam energies; ENDF/B's bin, 4.375-4.625 MeV, is right.
