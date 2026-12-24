@@ -134,7 +134,7 @@ measurements, and how to choose between libraries.
 
 ## Validation
 
-The test suite (`python -m pytest -m ""`, about 680 tests) checks the physics and the outputs,
+The test suite (`python -m pytest -m ""`, about 730 tests) checks the physics and the outputs,
 including:
 
 - **MCNP and OpenMC sampling:** MCNP and OpenMC sample the generated sources, and the sampled

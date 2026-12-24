@@ -1351,11 +1351,14 @@ class BeamTarget:
 
         An evaluation that ends below the beam energy at entry is skipped, and the search goes
         on to the next library (check_channels warns if no library then covers the isotope). So is
-        one with elastic scattering only, such as ENDF/B-VIII.1's p + 1H (which says nothing
-        about reactions, so check_channels treats the isotope as one without an evaluation).
+        one in a format the code does not support (check_channels warns, as the libraries
+        listed first are preferred), and one with elastic scattering only, such as ENDF/B-VIII.1's
+        p + 1H (which says nothing about reactions, so check_channels treats the isotope as
+        one without an evaluation).
 
         Sets self.reactions ({key: Reaction or EndfReaction}, DROSG reactions first),
-        self.reaction_data ({key: description of the data used}) and self.skipped_data.
+        self.reaction_data ({key: description of the data used}), self.skipped_data, and
+        self.unsupported_data.
         """
         present = sorted(
             {za for m in self.unique_materials() for za, f in m.isotope_fractions.items() if f > 0}
@@ -1364,6 +1367,7 @@ class BeamTarget:
         E_entry = self.beam_energy_entry / MEV
         claimed = {}  # (Z, A) -> DROSG or EndfReaction
         self.skipped_data = {}  # (Z, A) -> evaluations skipped for ending below the beam energy
+        self.unsupported_data = {}  # (Z, A) -> why each evaluation that cannot be read was skipped
         for za in present:
             for entry in self.nuclear_data:
                 if entry == DROSG:
@@ -1371,10 +1375,14 @@ class BeamTarget:
                         claimed[za] = DROSG
                         break
                 else:
-                    path = find_evaluation(entry, self.beam, za, E_max=E_entry)
-                    if not path:
+                    try:
+                        path = find_evaluation(entry, self.beam, za, E_max=E_entry)
+                        if not path:
+                            continue
+                        reaction = EndfReaction(path, library=entry)
+                    except NotImplementedError as e:
+                        self.unsupported_data.setdefault(za, []).append(str(e))
                         continue
-                    reaction = EndfReaction(path, library=entry)
                     if reaction.production.elastic_only:
                         continue
                     if reaction.production.emax < E_entry:  # Ends too low: try the next library
@@ -1401,6 +1409,11 @@ class BeamTarget:
             except ValueError:  # On another drive
                 where = source.path
             self.reaction_data[source.key] = f"{source.evaluation} ({where})"
+
+    def data_for(self, za):
+        """Return the description of the data used for a target isotope (Z, A), or None."""
+        data = [self.reaction_data[k] for k, r in self.reactions.items() if r.target == za]
+        return data[0] if data else None
 
     def _is_endf(self, rxn):
         return isinstance(self.reactions[rxn], EndfReaction)
@@ -1487,6 +1500,15 @@ class BeamTarget:
                 )
                 self.warnings.append(message)
                 logger.warning(f"{self.name}: warning: {message}")
+        for za, reasons in sorted(self.unsupported_data.items()):
+            used = self.data_for(za)
+            message = (
+                f"an evaluation for {BEAMS[self.beam].description}s on {atom_name(*za)} is in a "
+                f"format that is not supported, so {used or 'no data'} is used instead: "
+                + "; ".join(reasons)
+            )
+            self.warnings.append(message)
+            logger.warning(f"{self.name}: warning: {message}")
         for za in sorted(where):
             # Fission: an actinide's evaluation must give fission (MT=18) neutrons explicitly;
             # many (TENDL's, for instance) leave fission out, losing most of the neutrons

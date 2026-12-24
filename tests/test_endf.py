@@ -782,3 +782,31 @@ def test_elastic_only_evaluation():
     s = thin_solid({"9Be": 1, "1H": 2}, 10.0, [ENDFB])
     assert list(s.reactions) == ["p9Be_xn"] and s.yield_total > 0
     assert s.warnings == []
+
+
+def test_unsupported_evaluation_is_skipped_with_a_warning(tmp_path):
+    """An evaluation in a format the code cannot read does not stop the case: the next library
+    is used, with a warning, or without one, the isotope's open channels are warned about."""
+    text = P_D2.read_text()
+    broken = tmp_path / "broken" / P_D2.name
+    broken.parent.mkdir()
+    line = " 1.000000+0 1.000000+0          0          6          1          2 128 6 28"
+    assert text.count(line) == 1
+    broken.write_text(text.replace(line, line.replace("0          6", "0          5")))
+    with pytest.raises(NotImplementedError, match="LAW=5"):
+        NeutronProduction(broken)
+
+    s = thin_solid({"D": 1}, 10.0, [broken.parent, ENDFB])
+    [message] = s.warnings
+    assert "not supported" in message and "ENDF/B-VIII.1" in message and "LAW=5" in message
+    assert s.yield_total == thin_solid({"D": 1}, 10.0, [ENDFB]).yield_total
+
+    s = thin_solid({"D": 1, "9Be": 1}, 10.0, [broken.parent, ENDFB / "protons"])
+    assert set(s.reactions) == {"pD_xn", "p9Be_xn"}
+    only_be = tmp_path / "be"
+    only_be.mkdir()
+    shutil.copy(P_BE9, only_be)
+    s = thin_solid({"D": 1, "9Be": 1}, 10.0, [broken.parent, only_be])
+    assert list(s.reactions) == ["p9Be_xn"]
+    assert any("no data is used" in w for w in s.warnings)
+    assert any("D(p,np)H is open but not modeled" in w for w in s.warnings)

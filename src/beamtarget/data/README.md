@@ -296,7 +296,7 @@ setting lists the libraries to search, in order: `"drosg"` for the built-in reac
 directories of evaluated files. For each target isotope, the first library with data for the
 beam on it is used, as MCNP searches its xsdir; an evaluation that ends below the beam energy
 is skipped, as is one with only elastic scattering (ENDF/B-VIII.1's p + ¹H, p + ³He, and
-α + ⁴He). A recommended order,
+α + ⁴He), or, with a warning, one in a format the code does not support. A recommended order,
 which keeps the DROSG results for D, T, and ⁷Li and prefers evaluations based on measurements to
 model calculations:
 
