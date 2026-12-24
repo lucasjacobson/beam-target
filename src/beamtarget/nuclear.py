@@ -204,6 +204,52 @@ def beam_key(name):
     return BEAM_NAMES[name]
 
 
+@dataclass(frozen=True)
+class Particle:
+    """An emitted particle a source can be made of: its name, nucleus (Z, A) ((0, 0) for a
+    photon), symbol in reaction keys and labels (such as "g" in p9Be_xg), and MCNP's PAR."""
+
+    name: str
+    symbol: str
+    Z: int
+    A: int
+    mcnp: str
+
+    @property
+    def mass(self):
+        """Rest-mass energy [MeV]."""
+        return nuclear_mass(self.Z, self.A) if self.A else 0.0
+
+    @property
+    def zap(self):
+        """The particle's identifier in ENDF-6 files, 1000 Z + A."""
+        return 1000 * self.Z + self.A
+
+    @property
+    def plural(self):
+        return self.name + "s"
+
+    @property
+    def unit(self):
+        """What the particles are counted in, in units such as n/s and photons/s."""
+        return "n" if self.name == "neutron" else self.plural
+
+
+# The particles a source can be made of, by name (openmc_source.PARTICLES has OpenMC's names)
+PARTICLES = {
+    p.name: p
+    for p in [
+        Particle("neutron", "n", 0, 1, "n"),
+        Particle("photon", "g", 0, 0, "p"),
+        Particle("proton", "p", 1, 1, "h"),
+        Particle("deuteron", "d", 1, 2, "d"),
+        Particle("triton", "t", 1, 3, "t"),
+        Particle("helion", "h", 2, 3, "s"),
+        Particle("alpha", "a", 2, 4, "a"),
+    ]
+}
+
+
 # Particles in final states: (Z, A, excitation energy [MeV])
 _N, _P, _D, _T = (0, 1, 0.0), (1, 1, 0.0), (1, 2, 0.0), (1, 3, 0.0)
 _HE3, _HE4, _LI6 = (2, 3, 0.0), (2, 4, 0.0), (3, 6, 0.0)

@@ -14,8 +14,10 @@ import json
 import re
 from pathlib import Path
 
+import h5py
 import numpy as np
 
+from .nuclear import PARTICLES
 from .plots import ALL_REACTIONS
 from .view import read_surfaces
 
@@ -68,13 +70,15 @@ def _import_map():
 
 def surface_page(path, reactions=None, energy=None):
     """Return the web page (HTML) for the reactions of a source.h5 (all, or those named),
-    over the neutron energies energy = (low, high) in the file's unit (all if None)."""
+    over the particle energies energy = (low, high) in the file's unit (all if None)."""
     from matplotlib import colormaps
 
+    with h5py.File(path, "r") as f:
+        particle = PARTICLES[str(f.attrs.get("particle", "neutron"))]
     entries = []
     name = None
     for title, angles, energies, density, unit in read_surfaces(path, reactions, energy):
-        label, _, rest = title.partition(" neutron energy against emission angle (")
+        label, _, rest = title.partition(f" {particle.name} energy against emission angle (")
         name = rest.rstrip(")") or name
         top = float(np.max(density))
         heights = np.round(density / top, HEIGHT_DECIMALS) if top > 0 else np.zeros_like(density)
@@ -96,6 +100,8 @@ def surface_page(path, reactions=None, energy=None):
         maps[title] = np.round(255 * rgb).astype(int).tolist()
     data = {
         "name": name or str(path),
+        "particle": particle.name,
+        "unit": particle.unit,  # What the particles are counted in
         "reactions": entries,
         "colormaps": maps,
         "default_colormap": DEFAULT_COLORMAP,

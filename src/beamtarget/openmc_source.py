@@ -34,15 +34,15 @@ Part of beam-target, https://github.com/lucasjacobson/beam-target, under the MIT
     DEALINGS IN THE SOFTWARE.
 
 Unlike the MCNP SDEF card, the OpenMC source keeps the full correlation between position,
-emission angle, and neutron energy: there is one source for each (position bin, angle bin)
+emission angle, and particle energy: there is one source for each (position bin, angle bin)
 of the output mesh, each with its own energy spectrum (all the reactions together).
 """
 
 import h5py
 import numpy as np
 
-# This module imports nothing from beamtarget, so that a copy of it works on its own. The two
-# tables below repeat what it needs from sdef.py and units.py; tests check they agree.
+# This module imports nothing from beamtarget, so that a copy of it works on its own. The tables
+# below repeat what it needs from sdef.py, nuclear.py, and units.py; tests check they agree.
 
 # Oldest source.h5 layout this module reads (it needs the placement attributes)
 MIN_FORMAT_VERSION = 6
@@ -62,6 +62,12 @@ DIRECTIONS = {
 TO_CM_OR_EV = {
     "m": 100.0, "cm": 1.0, "mm": 0.1, "um": 1e-4, "nm": 1e-7, "in": 2.54, "inch": 2.54,
     "ft": 30.48, "eV": 1.0, "keV": 1e3, "MeV": 1e6, "GeV": 1e9,
+}  # fmt: skip
+
+# OpenMC's names of the emitted particles a source.h5 can hold (nuclear.PARTICLES)
+PARTICLES = {
+    "neutron": "neutron", "photon": "photon", "proton": "H1", "deuteron": "H2", "triton": "H3",
+    "helion": "He3", "alpha": "He4",
 }  # fmt: skip
 
 # A Gaussian beam's radial distribution is tabulated at this many intervals out to its edge
@@ -164,7 +170,7 @@ def _read(hf, key):
 
 def _merged_spectrum(grids, spectra):
     """Return (edges, probabilities) of the sum of histograms, each given by its bin edges
-    and the neutrons in each bin, or None if they are all empty. The sum is a histogram on
+    and the particles in each bin, or None if they are all empty. The sum is a histogram on
     the union of their edges (the density of each added over each piece), the same
     distribution as choosing a histogram by its total and then sampling it. Empty bins at
     either end are dropped, and each run of empty bins inside becomes one bin, which samples
@@ -196,10 +202,12 @@ def _merged_spectrum(grids, spectra):
 
 
 def get_openmc_sources(path, direction=None, entry_position=None, backstop_position=None):
-    """Return a list of openmc.IndependentSource for the neutron source in a source.h5 file.
+    """Return a list of openmc.IndependentSource for the source in a source.h5 file, of the
+    particle it was calculated for (neutrons, photons, ...). To use several together, add the
+    lists of their files (each calculated with the same beam current).
 
     There is one source for each (position bin, emission-angle bin) of the output mesh that
-    has neutrons:
+    has particles:
 
     - space: a cylinder along the beam axis, from the start to the end of the position bin,
       out to the beam edge radius over the bin (radius_mids, as in the SDEF card): uniform in
@@ -208,9 +216,9 @@ def get_openmc_sources(path, direction=None, entry_position=None, backstop_posit
       beam_wobble_radius, cut off at that edge, tabulated by gaussian_radial_table.
     - angle: uniform in the cosine of the emission angle from the beam direction over the
       angle bin, and uniform in azimuth.
-    - energy: the neutron spectrum of that position and angle, all reactions together, as a
+    - energy: the spectrum of that position and angle, all reactions together, as a
       histogram on the output energy bins (each run of empty bins merged into one).
-    - strength: the neutrons it emits [n/s]. OpenMC samples the sources in proportion to
+    - strength: the particles it emits [1/s]. OpenMC samples the sources in proportion to
       their strengths and scales tallies by the total of the strengths (yield_total in the
       file's results), so tallies come out per second: absolute rates, with no further
       normalization.
@@ -250,11 +258,11 @@ def get_openmc_sources(path, direction=None, entry_position=None, backstop_posit
             sigma = hf.attrs["beam_sigma"] * to_cm
             wobble = hf.attrs.get("beam_wobble_radius", 0.0) * to_cm  # Before format 13: 0
         cosines = np.cos(np.radians(hf["angle_grid"][()]))  # Decreasing
-        reactions = sorted(
-            key.removeprefix("neutrons_") for key in hf if key.startswith("neutrons_")
-        )
-        energy_grids = {rxn: _read(hf, f"neutron_energy_grid_{rxn}") for rxn in reactions}  # eV
-        neutrons = {rxn: hf[f"neutrons_{rxn}"][()] for rxn in reactions}  # n/s
+        particle = str(hf.attrs.get("particle", "neutron"))  # Before format 14: neutrons
+        prefix = f"{particle}s_"
+        reactions = sorted(key.removeprefix(prefix) for key in hf if key.startswith(prefix))
+        energy_grids = {rxn: _read(hf, f"{particle}_energy_grid_{rxn}") for rxn in reactions}  # eV
+        emitted = {rxn: hf[prefix + rxn][()] for rxn in reactions}  # 1/s
         case_direction = str(hf.attrs["direction"])
         case_entry = np.array(hf.attrs["entry_position"], dtype=float)
 
@@ -292,7 +300,7 @@ def get_openmc_sources(path, direction=None, entry_position=None, backstop_posit
             z_dir=tuple(u),
         )
         for j in range(len(cosines) - 1):
-            merged = _merged_spectrum(grids, [neutrons[rxn][i, j, :] for rxn in reactions])
+            merged = _merged_spectrum(grids, [emitted[rxn][i, j, :] for rxn in reactions])
             if merged is None:
                 continue
             edges, p = merged
@@ -311,7 +319,7 @@ def get_openmc_sources(path, direction=None, entry_position=None, backstop_posit
                     angle=angle,
                     energy=energy,
                     strength=float(np.sum(p)),
-                    particle="neutron",
+                    particle=PARTICLES[particle],
                 )
             )
     return sources

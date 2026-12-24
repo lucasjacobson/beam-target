@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Neutron energy surfaces</title>
+<title>Energy-angle surfaces</title>
 <style>
   :root {
     --ink: #1a1a1a;
@@ -103,6 +103,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DRenderer, CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
 
 const DATA = JSON.parse(document.getElementById("surface-data").textContent);
+const PARTICLE = DATA.particle[0].toUpperCase() + DATA.particle.slice(1);  // Such as "Neutron"
 const BOX = { x: 4, z: 4, y: 3 };  // The plot box, as matplotlib's (angle, energy, height)
 const DEFAULTS = { azimuth: -60, elevation: 25, ambient: 0.35, gloss: 0.3, vscale: 1, colormap: DATA.default_colormap };
 const view = document.getElementById("view");
@@ -255,8 +256,8 @@ function buildBox(r, vscale) {
   // (No label at 0: the floor marks it, and the first energy label is there)
   for (const v of valueTicks.filter(v => v > 0)) box.add(label(formatValue(v), "tick", new THREE.Vector3(x1 + edge, top * v / r.max, z0)));
   box.add(label("Emission angle [degrees]", "axis", new THREE.Vector3(0, 0, z1 + 0.6)));
-  box.add(label(`Neutron energy [${r.unit}]`, "axis", new THREE.Vector3(x1 + 0.75, 0, 0)));
-  box.add(label(`Neutrons [n/(${r.unit}&middot;s&middot;sr)]`, "axis", new THREE.Vector3(x1 + 0.5, top + 0.35, z0)));
+  box.add(label(`${PARTICLE} energy [${r.unit}]`, "axis", new THREE.Vector3(x1 + 0.75, 0, 0)));
+  box.add(label(`${PARTICLE}s [${DATA.unit}/(${r.unit}&middot;s&middot;sr)]`, "axis", new THREE.Vector3(x1 + 0.5, top + 0.35, z0)));
   box.userData.walls = walls;
 }
 
@@ -270,7 +271,7 @@ function setReaction(i) {
   current = DATA.reactions[i];
   current.e0 = current.energies[0];
   current.e1 = current.energies[current.energies.length - 1];
-  document.getElementById("title").innerHTML = current.label_html + " neutron energy against emission angle";
+  document.getElementById("title").innerHTML = current.label_html + ` ${DATA.particle} energy against emission angle`;
   if (surface) { scene.remove(surface); surface.geometry.dispose(); }
   surface = new THREE.Mesh(buildSurface(current), material);
   surface.castShadow = surface.receiveShadow = true;
@@ -337,7 +338,7 @@ function colorbarTicks() {
     div.appendChild(t);
   }
   div.style.width = "64px";
-  document.getElementById("cb-unit").innerHTML = `n/(${current.unit}&middot;s&middot;sr)`;
+  document.getElementById("cb-unit").innerHTML = `${DATA.unit}/(${current.unit}&middot;s&middot;sr)`;
 }
 reactionSelect.addEventListener("change", colorbarTicks);
 colorbarTicks();
@@ -354,7 +355,7 @@ renderer.domElement.addEventListener("pointermove", event => {
   const angle = (p.x + BOX.x / 2) / BOX.x * 180;
   const energy = r.e0 + (p.z + BOX.z / 2) / BOX.z * (r.e1 - r.e0);
   const value = p.y / (BOX.y * surface.scale.y) * r.max;
-  readout.innerHTML = `${angle.toFixed(1)}&deg;, ${+energy.toPrecision(4)} ${r.unit}: ${formatValue(value)} n/(${r.unit}&middot;s&middot;sr)`;
+  readout.innerHTML = `${angle.toFixed(1)}&deg;, ${+energy.toPrecision(4)} ${r.unit}: ${formatValue(value)} ${DATA.unit}/(${r.unit}&middot;s&middot;sr)`;
   readout.style.display = "block";
 });
 renderer.domElement.addEventListener("pointerleave", () => { readout.style.display = "none"; });

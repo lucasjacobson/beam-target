@@ -14,7 +14,7 @@ from .version import CODE_URL, get_code_version
 SUMMARY_LINE_LENGTH = 100
 
 # Version of the HDF5 output layout; increase it whenever the layout changes
-HDF5_FORMAT_VERSION = 13
+HDF5_FORMAT_VERSION = 14
 
 
 def _toml_value(value):
@@ -68,6 +68,11 @@ class Results:
         unit = self.units[quantity]
         return from_internal(value, unit), unit
 
+    @property
+    def rate_unit(self):
+        """The unit of the yields: "n/s", or such as "photons/s"."""
+        return f"{self.particle.unit}/s"
+
     def get_inputs(self):
         """Return the input parameters as a list of (name, value, units).
 
@@ -93,7 +98,9 @@ class Results:
         material_names = [m.name for m in self.materials]
         requested_yield = []
         if self.requested_yield_total is not None:
-            requested_yield = [("yield_total", self.requested_yield_total, "n/s, requested")]
+            requested_yield = [
+                ("yield_total", self.requested_yield_total, f"{self.rate_unit}, requested")
+            ]
         requested = []
         if self.beam_energy_backstop is not None:
             E, unit = self.in_units(self.beam_energy_backstop, "beam_energy")
@@ -108,6 +115,7 @@ class Results:
         return (
             [
                 ("beam", BEAMS[self.beam].description, "beam particle"),
+                ("particle", self.particle.name, "emitted particle"),
                 ("beam_energy_entry", E_entry, E_unit),
                 (
                     "beam_current",
@@ -184,6 +192,7 @@ class Results:
         """
         entry, backstop = self.sdef_positions(direction, entry_position, backstop_position)
         _make_parent_dir(path)
+        name = self.particle.name  # In the dataset names
         E_grid, E_unit = self.in_units(self.beam_energy_grid_out, "beam_energy")
         current_grid, I_unit = self.in_units(self.current_grid_out, "current")
         current_mids, _ = self.in_units(self.current_mids_out, "current")
@@ -208,16 +217,17 @@ class Results:
         ]  # fmt: skip
         for rxn, reaction in self.reactions.items():
             grid, unit = self.in_units(self.neutron_energy_grid[rxn], "neutron_energy")
-            datasets.append((f"neutron_energy_grid_{rxn}", grid, unit,
-                             f"neutron energy mesh for {reaction.label}"))  # fmt: skip
+            datasets.append((f"{name}_energy_grid_{rxn}", grid, unit,
+                             f"{name} energy mesh for {reaction.label}"))  # fmt: skip
         for rxn, reaction in self.reactions.items():
-            datasets.append((f"neutrons_{rxn}", self.neutrons[rxn], "n/s",
-                             f"{reaction.label} neutron emission rate in each (position, angle, "
+            datasets.append((f"{name}s_{rxn}", self.neutrons[rxn], self.rate_unit,
+                             f"{reaction.label} {name} emission rate in each (position, angle, "
                              "energy) cell"))  # fmt: skip
         with h5py.File(path, "w") as hf:
             hf.attrs["format"] = "beam-target"
             hf.attrs["format_version"] = HDF5_FORMAT_VERSION
             hf.attrs["name"] = self.name
+            hf.attrs["particle"] = name  # One of nuclear.PARTICLES
             hf.attrs["code_version"] = get_code_version()
             hf.attrs["code_url"] = CODE_URL
             hf.attrs["created"] = self.created
@@ -268,9 +278,9 @@ class Results:
                 hf[key].attrs["units"] = units
                 hf[key].attrs["description"] = description
             for rxn, reaction in self.reactions.items():
-                hf[f"neutrons_{rxn}"].attrs["dimensions"] = ["position", "angle", "energy"]
-                hf[f"neutrons_{rxn}"].attrs["reaction"] = reaction.label
-                hf[f"neutrons_{rxn}"].attrs["data"] = self.reaction_data[rxn]
+                hf[f"{name}s_{rxn}"].attrs["dimensions"] = ["position", "angle", "energy"]
+                hf[f"{name}s_{rxn}"].attrs["reaction"] = reaction.label
+                hf[f"{name}s_{rxn}"].attrs["data"] = self.reaction_data[rxn]
 
     def reactions_present(self):
         """Return the beam's reactions that produce neutrons in this case: their target
@@ -318,9 +328,10 @@ class Results:
 
     def get_results(self):
         """Return the key results as a list of (name, value, units or description)."""
-        results = [("yield_total", self.yield_total, "n/s")]
+        particle = self.particle.name
+        results = [("yield_total", self.yield_total, self.rate_unit)]
         results += [
-            (f"yield_{rxn}", self.yields[rxn], f"n/s, {reaction.label}")
+            (f"yield_{rxn}", self.yields[rxn], f"{self.rate_unit}, {reaction.label}")
             for rxn, reaction in self.reactions.items()
         ]
         results += [
@@ -329,10 +340,10 @@ class Results:
         ]
         if self.reactions_present():
             mean, unit = self.in_units(self.mean_neutron_energy(), "neutron_energy")
-            results.append(("mean_neutron_energy", mean, f"{unit}, all reactions and angles"))
+            results.append((f"mean_{particle}_energy", mean, f"{unit}, all reactions and angles"))
         for rxn in self.reactions_present():
             mean, unit = self.in_units(self.mean_neutron_energy(rxn), "neutron_energy")
-            results.append((f"mean_neutron_energy_{rxn}", mean, f"{unit}, over all angles"))
+            results.append((f"mean_{particle}_energy_{rxn}", mean, f"{unit}, over all angles"))
         region_ends = np.cumsum(self.position_bins_internal)
         E_ends, E_unit = self.in_units(self.beam_energy_grid[region_ends], "beam_energy")
         current, I_unit = self.in_units(self.current_grid[-1], "current")
@@ -375,7 +386,11 @@ class Results:
                 1 - self.survival_grid[-1],
                 "fraction of the beam removed by nuclear reactions",
             ),
-            ("neutron_scrape_fraction", self.neutron_scrape_fraction, "neutrons lost to scraping"),
+            (
+                f"{particle}_scrape_fraction",
+                self.neutron_scrape_fraction,
+                f"{particle}s lost to scraping",
+            ),
         ]
         return results
 
@@ -406,7 +421,10 @@ class Results:
         key_width = max(len(name) for entries in sections.values() for name, _, _ in entries)
         comment_column = key_width + 19  # Room for " = " and a 16-character value
 
-        s = "# Neutron source summary (TOML; read it in Python with tomllib)\n\n" if title else ""
+        s = ""
+        if title:
+            s = f"# {self.particle.name.capitalize()} source summary "
+            s += "(TOML; read it in Python with tomllib)\n\n"
         for i, (section, entries) in enumerate(sections.items()):
             s += ("\n" if i else "") + f"[{section}]\n"
             for name, value, comment in entries:
@@ -475,15 +493,17 @@ class Results:
                 np.savetxt(w, np.column_stack(data), fmt="%13.6e", header=header, comments="#")
 
         rxns = list(self.reactions)
+        name, rate = self.particle.name, self.rate_unit
+        Name = name.capitalize()
         x_grid, L_unit = self.in_units(self.x_grid_out, "length")
         E_grid, E_unit = self.in_units(self.beam_energy_grid_out, "beam_energy")
         deposited, W_unit = self.in_units(self.deposited_power_mids_out, "power")
         wall, _ = self.in_units(self.wall_power_mids_out, "power")
-        columns = [f"{rxn} neutrons [n/s] ({self.reactions[rxn].label})" for rxn in rxns]
+        columns = [f"{rxn} {name}s [{rate}] ({self.reactions[rxn].label})" for rxn in rxns]
         axial = {rxn: np.sum(self.neutrons[rxn], (1, 2)) for rxn in rxns}
         write_table(
             "axial_profile.txt",
-            "Neutron source along the beam, integrated over emission angle and neutron energy",
+            f"{Name} source along the beam, integrated over emission angle and {name} energy",
             [
                 f"start of position bin [{L_unit}]",
                 f"end of position bin [{L_unit}]",
@@ -492,7 +512,7 @@ class Results:
                 "capped at the wall)",
                 "fraction of the beam scraped off, averaged over the bin",
                 *columns,
-                "total neutrons [n/s]",
+                f"total {name}s [{rate}]",
                 f"beam power deposited in the target material over the bin [{W_unit}]",
                 f"beam power carried onto the wall by scraping over the bin [{W_unit}]",
             ],
@@ -514,12 +534,12 @@ class Results:
         energy = {rxn: np.sum(by_angle_energy[rxn], 0) for rxn in rxns}
         write_table(
             "energy_spectrum.txt",
-            "Neutron energy spectrum, integrated over position and emission angle",
+            f"{Name} energy spectrum, integrated over position and emission angle",
             [
                 f"start of energy bin [{n_unit}]",
                 f"end of energy bin [{n_unit}]",
                 *columns,
-                "total neutrons [n/s]",
+                f"total {name}s [{rate}]",
             ],
             [
                 neutron_energy_grid[:-1],
@@ -533,15 +553,15 @@ class Results:
         total = sum(angular.values())
         write_table(
             "angular_distribution.txt",
-            "Neutron angular distribution (angle from the beam direction), integrated over "
-            "position and neutron energy",
+            f"{Name} angular distribution (angle from the beam direction), integrated over "
+            f"position and {name} energy",
             [
                 "start of angle bin [deg]",
                 "end of angle bin [deg]",
                 "solid angle of the bin [sr]",
                 *columns,
-                "total neutrons [n/s]",
-                "total neutrons per steradian [n/s/sr]",
+                f"total {name}s [{rate}]",
+                f"total {name}s per steradian [{rate}/sr]",
             ],
             [
                 self.angle_grid_out[:-1],

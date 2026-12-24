@@ -13,6 +13,10 @@ default; set it with `-o`):
 | `plots/*.png` | Plots of the beam and the source | an image viewer |
 | `surface.html` | The energy-angle surface of each reaction (and of all of them), to turn around | a web browser |
 
+This page describes a neutron source. When the case's `particle` is another one, that particle
+takes the neutron's place everywhere, in names too: `photons_<rxn>`, `photon_energy_grid_<rxn>`,
+`mean_photon_energy`, `photon_energy.png`, and rates in photons/s, for example.
+
 All the text files are ASCII with Unix (LF) line endings. Values are in the units the case
 uses in its input file (see the README; for example, a case that gives `energy_bin_width =
 "10 keV"` has its neutron energies in keV), and otherwise in keV (beam energies), MeV (neutron
@@ -26,7 +30,8 @@ position bin; every file holds the output mesh, set by `position_bins` (per regi
 
 Each reaction has a key, used in dataset and field names: `DD`, `DT`, `pT`, `tD`, `p7Li_n0`,
 and so on for the built-in DROSG reactions, and `<beam><target>_xn` (such as `p9Be_xn`) for
-one taken from an evaluated library. Only reactions whose target isotope is in the target
+one taken from an evaluated library (`_xg` for photons, and `_xp`, `_xd`, `_xt`, `_xh`, and
+`_xa` for protons, deuterons, tritons, ³He, and alphas). Only reactions whose target isotope is in the target
 appear.
 
 ## `source.h5`
@@ -37,12 +42,13 @@ The complete result, from which the other files can all be remade. Its file attr
 |---|---|
 | `format`, `format_version` | `"beam-target"`, and the layout version, increased whenever the layout changes |
 | `name`, `created`, `code_version` | Case name, UTC creation time, and the code version: the git commit (with `-dirty` if there were uncommitted changes) when run from a checkout, otherwise the package version |
+| `particle` | The particle emitted: `"neutron"`, `"photon"`, `"proton"`, `"deuteron"`, `"triton"`, `"helion"`, or `"alpha"` (since `format_version` 14; earlier files hold neutrons) |
 | `code_url` | Where the code lives (its repository) |
 | `input_file` | The input file, when run from one |
 | `direction`, `entry_position`, `backstop_position` | Where the source was placed for the case: the beam direction, and the points where the beam enters and reaches the backstop [cm] |
 | `beam_profile` | `"uniform"` (a beam uniform across its edge radius) or `"gaussian"` (a round Gaussian cut off at its edge radius) |
 | `beam_sigma`, `beam_wobble_radius`, `beam_sigma_units` | For a Gaussian beam: its standard deviation in each direction across the beam, and the radius of the circle its center is wobbled around (0 for none), both in `beam_sigma_units` |
-| `warnings` | Open neutron channels that were not modeled, evaluations skipped because their format is not supported, and regions whose position mesh is too coarse (empty if none) |
+| `warnings` | Open neutron channels that were not modeled (or, for another particle, reactions whose data do not give it), evaluations skipped because their format is not supported, and regions whose position mesh is too coarse (empty if none) |
 
 Every dataset has a `units` attribute (the case's units, as in the text files), and those at
 the top level a `description` too. Arrays
@@ -90,6 +96,8 @@ the backstop:
 | `d3` | Radius (`RAD`): uniform in area out to the beam edge radius, or for a Gaussian beam the Gaussian (wobbled or not) cut off there, tabulated as a density (`si3 A`) | Position, through distributions 101, 102, etc., when the beam diverges or a narrower wall cuts a Gaussian beam |
 | `d4` | Neutron energy (`ERG`) | Direction, through distributions 501, 502, etc. (one per angle bin) |
 
+- **Particle.** `PAR` names the particle: `n`, or `p` (photon), `h` (proton), `d`, `t`, `s`
+  (³He), or `a`. The input's `MODE` card must include it.
 - **Normalization.** MCNP tallies are per source neutron: multiply them by `yield_total` (in
   the summary) for absolute rates.
 - **Placement.** The `beam_direction` and the `entry_position` or `backstop_position` settings
@@ -126,7 +134,18 @@ from openmc_source import get_openmc_sources
 settings.source = get_openmc_sources("output/DT90/source.h5")
 ```
 
-Its first lines name the beam-target version that wrote it, and it carries beam-target's MIT
+For a source of several particles, such as neutrons and photons, run one case for each with the
+same beam and target, and add the lists; the strengths stay absolute rates:
+
+```python
+settings.source = get_openmc_sources("output/neutrons/source.h5") + get_openmc_sources(
+    "output/photons/source.h5"
+)
+```
+
+An SDEF card holds one of them, so MCNP needs a run for each, with its own `yield_total`.
+
+The first lines of `openmc_source.py` name the beam-target version that wrote it, and it carries beam-target's MIT
 license notice, which must stay with it.
 
 Each source's strength is the neutrons it emits [n/s], and OpenMC scales tallies by the total

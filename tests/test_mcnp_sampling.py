@@ -114,6 +114,25 @@ CASES = {
         ),
         "+x", "entry_position", (0.0, 0.0, 0.0),
     ),
+    # Photons (par = p) of 30 MeV protons through thin beryllium: a continuum. (At 18 MeV they
+    # are a line over a continuum too faint, about 1e-5 of them, for these statistics.)
+    "p_Be_photons": (
+        dict(
+            beam="proton",
+            particle="photon",
+            material=Material("Be", "solid", atoms={"Be": 1}, density=1.848),
+            beam_energy_entry=30000.0,
+            pressure=[None],
+            temperature=[None],
+            length=[0.2],
+            divergence=[0.0],
+            position_bins=[10],
+            position_substeps=[10],
+            energy_bin_width=0.2,  # MeV
+            nuclear_data=[str(ENDF_DIR)],
+        ),
+        "-z", "backstop_position", (0.0, 0.0, 0.0),
+    ),
     # A Gaussian beam (sigma 0.4 cm) cut off by the 1 cm wall: one tabulated radial
     # distribution (si3 A)
     "gaussian": (
@@ -138,18 +157,18 @@ CASES = {
 }  # fmt: skip
 
 
-def run_mcnp(directory, sdef, n=NUM_SAMPLES):
-    """Return (positions, directions, energies [MeV]) of n source particles sampled by MCNP
-    from an SDEF card, in a void sphere (nothing is transported)."""
+def run_mcnp(directory, sdef, par="n", n=NUM_SAMPLES):
+    """Return (positions, directions, energies [MeV]) of n source particles (of MCNP's
+    type par) sampled by MCNP from an SDEF card, in a void sphere (nothing is transported)."""
     directory.mkdir(parents=True, exist_ok=True)
     deck = (
         "SDEF sampling test\n"
-        "1 0 -1 imp:n=1\n"
-        "2 0 1 imp:n=0\n"
+        f"1 0 -1 imp:{par}=1\n"
+        f"2 0 1 imp:{par}=0\n"
         "\n"
         "1 so 1000\n"
         "\n"
-        "mode n\n"
+        f"mode {par}\n"
         f"{sdef}"
         f"nps {n}\n"
         f"ptrac file=bin event=src write=all max={n}\n"
@@ -183,7 +202,7 @@ def sampled(request, tmp_path_factory):
     entry, _ = s.sdef_positions(direction, **{placement: list(point)})
     if placement == "entry_position":
         assert np.allclose(entry, point)
-    r, u, E = run_mcnp(tmp_path_factory.mktemp(request.param), sdef)
+    r, u, E = run_mcnp(tmp_path_factory.mktemp(request.param), sdef, s.particle.mcnp)
 
     axis = np.array(AXES[direction], dtype=float)
     d = r - entry

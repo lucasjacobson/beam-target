@@ -67,7 +67,7 @@ class Spectra:
             total = np.zeros(len(E))
             lines = []
             m1, m2 = BEAMS[self.beam].mass, nuclear_mass(*reaction.target)
-            m_n = nuclear_mass(0, 1)
+            m_n = self.particle.mass
             for channel in production.channels:
                 sigma = channel.xs(E) * channel.yield_(E)  # Tabulated in eV
                 total += sigma
@@ -175,7 +175,7 @@ class Spectra:
         Each internal bin adds n_target dx sigma times the fraction of the beam still
         present (see calculate_attenuation). Two-body channels (discrete levels, LAW=2) are
         calculated at the beam energy of every internal bin, with its own kinematics (see
-        endf.NeutronProduction.two_body_spectrum): each level makes a sharp line in lab energy
+        endf.ParticleProduction.two_body_spectrum): each level makes a sharp line in lab energy
         and angle at one beam energy, so interpolating between beam energies would leave a
         band for each beam energy calculated. The other channels, whose spectra change
         smoothly with the beam energy, are calculated (see lab_spectrum) at beam energies from

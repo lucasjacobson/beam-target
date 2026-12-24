@@ -1,0 +1,404 @@
+"""Sources of particles other than neutrons: photons and light ions, from evaluated data."""
+
+import h5py
+import numpy as np
+import pytest
+from regression_cases import BE, C12, LI7, LIBRARIES, W184, unpacked_library
+
+from beamtarget import BeamTarget, Region, endf, load_input, openmc_source, run_case
+from beamtarget.endf import GROUND_STATES, ParticleProduction, _Channel, _Continuum, _Recoil
+from beamtarget.material import dt_gas
+from beamtarget.nuclear import PARTICLES, nuclear_mass, two_body_energy_range
+from beamtarget.plots import _plot_label
+from beamtarget.units import KEV, MEV, MILLIAMPERE
+from beamtarget.view import read_surfaces
+from beamtarget.webview import surface_page
+
+ENDFB, FENDL, TENDL = "ENDF-B-VIII.1", "FENDL-3.2c", "TENDL-2025"
+LIB_BE = str(LIBRARIES / ENDFB)  # Its beryllium files are not compressed
+
+# MCNP 6.3 with the same evaluation (its .32h data): photons created by proton reactions
+# ("tabular sampling") per 30 MeV proton in thick 12C, with a 1.3% statistical error
+MCNP_C12_PHOTONS = 5.4083e-3
+# The same per 18 MeV proton in thick 9Be (ENDF/B-VII.0, the same evaluation as
+# ENDF/B-VIII.1), with 4.2%, 2.1%, and 0.8% statistical errors
+MCNP_BE9 = {"photon": 2.646e-4, "deuteron": 4.131e-3, "alpha": 2.669e-2}
+
+
+@pytest.fixture(scope="module")
+def library(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("libraries")
+    return lambda name: str(unpacked_library(name, directory))
+
+
+def thick(material, beam, energy, nuclear_data, particle, **kw):
+    settings = dict(
+        name="test",
+        regions=[Region(material, wall_radius=10.0, position_bins=10)],
+        beam_energy_entry=energy * MEV,
+        beam_energy_backstop=10 * KEV,
+        beam_current=1 * MILLIAMPERE,
+        beam_radius_entry=0.1,
+        angle_bin_width=10.0,
+        energy_bin_width=0.1 * MEV,
+        beam=beam,
+        particle=particle,
+        nuclear_data=nuclear_data,
+    )
+    return BeamTarget(**settings | kw)
+
+
+@pytest.fixture(scope="module")
+def be_photons():
+    """3.56 MeV photons (6Li*, from 9Be(p,a)) of 18 MeV protons on thick beryllium."""
+    return thick(BE, "proton", 18.0, [LIB_BE], "photon")
+
+
+# --- The kinematics and binning of photons ---------------------------------------------------
+
+
+def photon_bins(dist, frame="cm", beta=0.05, angle_edges=None, cells=180, width=0.01, top=6.0):
+    angle_edges = np.linspace(0, 180, 19) if angle_edges is None else angle_edges
+    edges = np.arange(int(round(top / width)) + 1) * width
+    grid = (angle_edges, edges, width, (len(angle_edges) - 1, len(edges) - 1))
+    gamma = 1 / np.sqrt(1 - beta**2)
+    out = ParticleProduction._bin_photons(dist, 1.0, 1.0, frame, beta, gamma, cells, grid)
+    return angle_edges, edges, out
+
+
+def isotropic_line(E):
+    none = np.empty(0)
+    line = _Continuum(np.array([E]), np.array([1.0]), 1, "isotropic", np.empty((1, 0)))
+    return _Continuum(none, none, 1, "isotropic", np.empty((0, 0)), line)
+
+
+def test_photon_line_doppler_shift_and_aberration():
+    """An isotropic line in a CM moving at beta: the lab angular distribution is
+    (1 - beta^2) / (2 (1 - beta mu)^2) and the energy at a lab cosine mu is
+    E sqrt(1 - beta^2) / (1 - beta mu), both exact."""
+    beta, E = 0.05, 4.0
+    angles, edges, out = photon_bins(isotropic_line(E), beta=beta)
+    mu = np.cos(np.radians(angles))
+    cumulative = (1 - beta**2) / (2 * beta * (1 - beta * mu))
+    assert np.allclose(out.sum(axis=1), cumulative[:-1] - cumulative[1:], rtol=1e-12)
+    mids = (edges[:-1] + edges[1:]) / 2
+    for j, spectrum in enumerate(out):
+        filled = np.flatnonzero(spectrum)
+        high, low = E * np.sqrt(1 - beta**2) / (1 - beta * mu[j : j + 2])
+        assert edges[filled[0]] <= low + 1e-9 and edges[filled[-1] + 1] >= high - 1e-9
+        assert filled[-1] - filled[0] <= (high - low) / 0.01 + 1
+        assert low - 0.01 < np.average(mids, weights=spectrum) < high + 0.01
+
+
+def test_photon_line_in_the_lab_stays_in_its_bin():
+    """Also exactly on a bin edge, where it goes in the bin above."""
+    for E, k in [(4.439, 443), (0.3, 30), (5.7, 570)]:
+        _, _, out = photon_bins(isotropic_line(E), frame="lab")
+        assert np.flatnonzero(out.sum(axis=0)).tolist() == [k]
+        assert out.sum() == pytest.approx(1)
+
+
+@pytest.mark.parametrize("bins", [7, 18, 36, 180])
+def test_photon_continuum_has_no_angular_stripes(bins):
+    """The photons per steradian change smoothly from bin to bin, for any angle bins."""
+    flat = _Continuum(np.array([0.0, 5.0]), np.array([0.2, 0.2]), 2, "isotropic", np.empty((2, 0)))
+    angles, _, out = photon_bins(flat, angle_edges=np.linspace(0, 180, bins + 1), beta=0.04)
+    per_sr = out.sum(axis=1) / -np.diff(np.cos(np.radians(angles)))
+    assert out.sum() == pytest.approx(1, rel=1e-12)
+    assert np.all(np.diff(per_sr) < 0)  # Forward peaked by the boost, steadily
+
+
+@pytest.mark.parametrize("lep, expected", [(1, [0.5, 0.5, 0, 0]), (2, [3 / 7, 3 / 7, 1 / 7, 0])])
+def test_photon_continuum_is_integrated_exactly(lep, expected):
+    if lep == 1:
+        energies, f0 = np.array([0.0, 2.0]), np.array([0.5, 0.0])
+    else:
+        energies, f0 = np.array([0.0, 1.0, 2.0, 3.0]), np.array([0.25, 0.5, 0.25, 0.0])
+    dist = _Continuum(energies, f0, lep, "isotropic", np.empty((len(energies), 0)))
+    _, _, out = photon_bins(dist, frame="lab", width=1.0, top=4.0)
+    assert np.allclose(out.sum(axis=0), expected, atol=1e-12)
+
+
+def test_photon_legendre_anisotropy():
+    """f(mu) = 1/2 + 3/2 a1 mu, for a line and for a continuum (coefficients as densities)."""
+    a1 = 0.2
+    E, f0 = np.array([1.0, 3.0]), np.array([0.5, 0.5])
+    one = np.array([1.0])
+    line = _Continuum(np.array([2.0]), one, 1, "legendre", one[:, None] * a1)
+    none = _Continuum(np.empty(0), np.empty(0), 1, "legendre", np.empty((0, 1)), line)
+    for dist in (none, _Continuum(E, f0, 2, "legendre", f0[:, None] * a1)):
+        angles, _, out = photon_bins(dist, frame="lab")
+        mu = np.cos(np.radians(angles))
+        F = mu / 2 + 0.75 * a1 * mu**2
+        assert np.allclose(out.sum(axis=1), F[:-1] - F[1:], rtol=1e-12)
+
+
+def test_photons_mix_as_the_evaluation_says():
+    """Each interval of incident energies by its own code: 1 keeps the lower distribution, 2
+    mixes them, and 22 stretches the continuum."""
+    dists = [
+        _Continuum(np.array([0.0, top]), np.ones(2) / top, 2, "isotropic", np.empty((2, 0)))
+        for top in (1.0, 2.0, 3.0, 4.0)
+    ]
+    c = _Channel(5, 1, None, None, "lab", np.arange(1.0, 5.0), dists, np.array([1, 2, 22]))
+    assert c.mixture(1.5) == [(1.0, dists[0], 1.0)]
+    assert c.mixture(2.5) == [(0.5, dists[1], 1.0), (0.5, dists[2], 1.0)]
+    assert c.mixture(3.5) == [(0.5, dists[2], 3.5 / 3), (0.5, dists[3], 3.5 / 4)]
+
+
+# --- Reading evaluations ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path, particle, energy",
+    [
+        (f"{ENDFB}/protons/p-004_Be_009.endf", "photon", 18.0),  # Line and continuum
+        (f"{ENDFB}/protons/p-004_Be_009.endf", "alpha", 18.0),  # Kalbach-Mann
+        (f"{ENDFB}/protons/p-074_W_184.endf", "photon", 40.0),  # Histogram, CM
+        (f"{ENDFB}/protons/p-074_W_184.endf", "deuteron", 40.0),
+        (f"{FENDL}/proton/p_0625_6-C-12.endf", "photon", 30.0),  # Histogram incident energies
+        (f"{FENDL}/proton/p_0328_3-Li-7.endf", "photon", 10.0),  # Lines only
+        (f"{FENDL}/proton/p_0328_3-Li-7.endf", "alpha", 5.0),  # Two-body and its recoil
+        (f"{FENDL}/deuteron/d_0425_4-Be-9.endf", "triton", 18.0),  # Lab-frame tables
+        (f"{TENDL}/h/h-Li007.tendl", "photon", 25.0),  # 100 lines
+        (f"{TENDL}/h/h-Li007.tendl", "helion", 60.0),
+    ],
+)
+def test_lab_spectrum_conserves_the_total(path, particle, energy, library):
+    name, rest = path.split("/", 1)
+    x = ParticleProduction(f"{library(name)}/{rest}", particle)
+    edges = np.arange(np.ceil(x.max_lab_energy(energy) / 0.1) + 1) * 0.1
+    out, total = x.lab_spectrum(energy, np.arange(0, 181, 10.0), edges)
+    assert total > 0
+    assert total == pytest.approx(x.production_cross_section(energy), rel=1e-9)
+    assert out.sum() == pytest.approx(total, rel=1e-9)
+    assert np.all(out >= 0)
+
+
+def test_neutron_reading_is_the_default(library):
+    path = f"{library(ENDFB)}/protons/p-004_Be_009.endf"
+    assert ParticleProduction(path).particle is PARTICLES["neutron"]
+
+
+def test_recoil_of_a_two_body_reaction(library):
+    """7Li(p,a)4He: the two alphas leave back to back in the CM, so their energies add up to
+    the beam energy plus Q (17.35 MeV), a mean of half that each."""
+    x = ParticleProduction(f"{library(FENDL)}/proton/p_0328_3-Li-7.endf", "alpha")
+    first, second = [c for c in x.channels if c.mt == 800]
+    a, b = first.distributions[3], second.distributions[3]
+    assert isinstance(b, _Recoil)
+    mu = np.linspace(-1, 1, 9)
+    assert np.allclose(b.cumulative(mu), 1 - a.cumulative(-mu))
+    E = 3.0
+    edges = np.arange(0, 22, 0.01)
+    x.channels = [first, second]
+    out, sigma = x.two_body_spectrum([E], [1.0], [0], 1, [0.0, 180.0], edges)
+    mean = np.sum(out[0].sum(axis=0) * (edges[:-1] + edges[1:]) / 2) / sigma[0]
+    Q = nuclear_mass(1, 1) + nuclear_mass(3, 7) - 2 * nuclear_mass(2, 4)
+    assert Q == pytest.approx(17.346, abs=0.002)
+    assert mean == pytest.approx((E + Q) / 2, abs=0.005)
+
+
+def test_two_body_kinematics_of_a_photon():
+    """D(p,g)3He: a photon of about Q + 2/3 of the beam energy (massless kinematics)."""
+    m1, m2, m4 = nuclear_mass(1, 1), nuclear_mass(1, 2), nuclear_mass(2, 3)
+    low, high = two_body_energy_range(1.0, m1, m2, 0.0, m4)
+    assert 0 < low < high
+    assert (low + high) / 2 == pytest.approx(m1 + m2 - m4 + 2 / 3, abs=0.02)
+
+
+@pytest.mark.parametrize("name", ["proton", "deuteron", "triton", "helion", "alpha"])
+def test_kalbach_slope_matches_openmc(name, monkeypatch, library):
+    """The slope for every emitted light ion against OpenMC's, which takes only neutrons as
+    the beam: compare the emission side, for a neutron-like beam of the same formula."""
+    kalbach = pytest.importorskip("openmc.data.kalbach_mann")
+    x = ParticleProduction(f"{library(ENDFB)}/protons/p-074_W_184.endf", name)
+    from beamtarget.nuclear import Beam
+
+    monkeypatch.setitem(endf.BEAMS, "n", Beam("n", "neutron", 0, 1, charge=0))
+    monkeypatch.setitem(endf.KALBACH_M, "n", 1.0)
+    monkeypatch.setitem(endf.BREAKUP_ENERGY, (0, 1), 0.0)
+    x.beam, x.awi = "n", 1.0
+    for E_a, E_b in [(20.0, 5.0), (60.0, 30.0)]:
+        theirs = kalbach.kalbach_slope(E_a * 1e6, E_b * 1e6, 1, PARTICLES[name].zap, 74184)
+        assert x.kalbach_slope(E_a, E_b) == pytest.approx(theirs, rel=2e-3)
+
+
+def test_silent_fraction(library):
+    """9Be(p,n) to excited levels of 9B gives no photon data; the ground state (MT=50) has no
+    photons to give."""
+    x = ParticleProduction(f"{library(ENDFB)}/protons/p-004_Be_009.endf", "photon")
+    levels = sum(float(x.parts[mt](18e6)[0]) for mt in range(51, 56))
+    assert 50 in GROUND_STATES
+    assert x.silent_fraction(18.0) == pytest.approx(levels / float(x.nonelastic(18e6)[0]))
+
+
+# --- Cases -----------------------------------------------------------------------------------
+
+
+def test_lithium_line(library):
+    """10 MeV protons on 7Li: 0.478 MeV photons of its first excited state, isotropic."""
+    s = thick(LI7, "proton", 10.0, [library(FENDL)], "photon")
+    ((key, photons),) = s.neutrons.items()
+    assert key == "p7Li_xg" and s.reactions[key].label == "7Li(p,xg)"
+    spectrum = photons.sum(axis=(0, 1))
+    assert spectrum[4] > 0.99 * spectrum.sum()  # 0.4 to 0.5 MeV
+
+
+def test_mcnp_photon_yield(library):
+    s = thick(C12, "proton", 30.0, [library(FENDL)], "photon")
+    assert s.yield_total / s.particle_rate == pytest.approx(MCNP_C12_PHOTONS, rel=0.04)
+
+
+@pytest.mark.parametrize("particle", list(MCNP_BE9))
+def test_mcnp_beryllium_yields(particle):
+    s = thick(BE, "proton", 18.0, [LIB_BE], particle)
+    tolerance = 0.1 if particle == "photon" else 0.05
+    assert s.yield_total / s.particle_rate == pytest.approx(MCNP_BE9[particle], rel=tolerance)
+
+
+def test_beam_does_not_depend_on_the_particle(be_photons):
+    neutrons = thick(BE, "proton", 18.0, [LIB_BE], "neutron")
+    assert np.array_equal(neutrons.survival_grid, be_photons.survival_grid)
+    assert neutrons.length == be_photons.length
+    assert neutrons.yield_total != be_photons.yield_total
+
+
+def test_yield_total_is_the_particles():
+    s = thick(BE, "proton", 18.0, [LIB_BE], "photon", beam_current=None, yield_total=1e12)
+    assert s.yield_total == pytest.approx(1e12, rel=1e-9)
+    assert ("yield_total", s.yield_total, "photons/s") in s.get_results()
+
+
+def test_position_mesh_check_uses_the_particle(library):
+    """Alpha lines of 7Li(p,a) move with the beam energy and are checked as alphas."""
+    s = thick(LI7, "proton", 10.0, [library(FENDL)], "alpha", energy_bin_width=0.02 * MEV)
+    assert any("alpha lines move" in w for w in s.warnings)
+
+
+def test_unknown_particle():
+    with pytest.raises(ValueError, match="particle must be one of"):
+        thick(BE, "proton", 18.0, [LIB_BE], "muon")
+
+
+def test_built_in_data_give_only_neutrons():
+    gas = Region(dt_gas(0.5), length=10.0, density=1e-5, wall_radius=1.0, position_bins=5)
+    with pytest.raises(ValueError, match="no photons are produced.*built-in DROSG data"):
+        thick(gas.material, "deuteron", 0.3, ["drosg"], "photon", regions=[gas],
+              beam_energy_backstop=None)  # fmt: skip
+
+
+def test_evaluation_without_the_particle():
+    """The alpha + 9Be evaluation gives no photons, so there is nothing to make a source of."""
+    with pytest.raises(ValueError, match="no photons are produced"):
+        thick(BE, "alpha", 10.0, [LIB_BE], "photon")
+
+
+def test_isotope_without_the_particle_warns():
+    """In a target of 9Be and C, only 9Be has photon data here."""
+    from beamtarget import Material
+
+    mixed = Material("Be2C", "solid", atoms={"Be": 2, "12C": 1}, density=1.9)
+    s = thick(mixed, "proton", 18.0, ["drosg", LIB_BE], "photon")
+    assert any(w.startswith("no photons from 12C") for w in s.warnings)
+    assert any("no photon data for channels making up" in w for w in s.warnings)
+
+
+def test_first_evaluation_with_the_particle_is_used(library):
+    """3He + 7Li: ENDF/B gives its photons in MF=12, which is not read, so TENDL is used."""
+    s = thick(LI7, "helion", 15.0, [library(ENDFB), library(TENDL)], "photon")
+    (reaction,) = s.reactions.values()
+    assert reaction.path.endswith("h-Li007.tendl")
+    assert "MF=12" in s.unread_data[(3, 7)][0]
+    neutrons = thick(LI7, "helion", 15.0, [library(ENDFB), library(TENDL)], "neutron")
+    assert next(iter(neutrons.reactions.values())).path.endswith("h-003_Li_007.endf")
+
+
+# --- Outputs ---------------------------------------------------------------------------------
+
+
+def test_outputs_name_the_particle(be_photons, tmp_path):
+    s = be_photons
+    s.write_hdf5(tmp_path / "source.h5")
+    s.write_text_files(tmp_path)
+    s.make_plots(tmp_path / "plots")
+    with h5py.File(tmp_path / "source.h5") as f:
+        assert f.attrs["particle"] == "photon"
+        assert f["photons_p9Be_xg"].attrs["units"] == "photons/s"
+        assert np.array_equal(f["photons_p9Be_xg"][()], s.neutrons["p9Be_xg"])
+        assert "photon_energy_grid_p9Be_xg" in f
+        assert not [k for k in f if "neutron" in k]
+    assert "\n  sdef  par = p\n" in s.get_mcnp_sdef()
+    texts = [p.read_text() for p in tmp_path.glob("*.txt")] + [s.get_mcnp_sdef()]
+    for text in texts + [(tmp_path / "summary.toml").read_text()]:
+        assert "photon" in text and "neutron" not in text.lower().replace("non-elastic", "")
+    plots = {p.name for p in (tmp_path / "plots").iterdir()}
+    assert {"photon_energy.png", "photon_angle.png", "photon_position.png"} <= plots
+    assert not [p for p in plots if "neutron" in p]
+    ((title, *_),) = read_surfaces(tmp_path / "source.h5")
+    assert title == "$^{9}$Be(p,xγ) photon energy against emission angle (test)"
+    page = surface_page(tmp_path / "source.h5")
+    assert '"particle":"photon"' in page and '"label_text":"9Be(p,x\\u03b3)"' in page
+
+
+@pytest.mark.parametrize("name", list(PARTICLES))
+def test_sdef_particle(name):
+    letters = {"neutron": "n", "photon": "p", "proton": "h", "deuteron": "d", "triton": "t",
+               "helion": "s", "alpha": "a"}  # fmt: skip
+    assert PARTICLES[name].mcnp == letters[name]
+
+
+def test_openmc_particles(be_photons, tmp_path):
+    openmc = pytest.importorskip("openmc")
+    assert set(openmc_source.PARTICLES) == set(PARTICLES)
+    for name, theirs in openmc_source.PARTICLES.items():
+        particle = openmc.IndependentSource(particle=theirs).particle
+        if name == "proton":
+            assert particle.pdg_number == 2212
+        elif PARTICLES[name].Z:
+            assert particle.zam[:2] == (PARTICLES[name].Z, PARTICLES[name].A)
+        else:
+            assert str(particle) == name
+    be_photons.write_hdf5(tmp_path / "source.h5")
+    sources = openmc_source.get_openmc_sources(tmp_path / "source.h5")
+    assert {str(s.particle) for s in sources} == {"photon"}
+    assert sum(s.strength for s in sources) == pytest.approx(be_photons.yield_total)
+
+
+def test_particle_setting(tmp_path):
+    text = f"""
+    [materials.Be]
+    phase = "solid"
+    atoms = {{ Be = 1 }}
+    density = "1.848 g/cm3"
+    [cases.photons]
+    beam = "proton"
+    particle = "photon"
+    regions = [{{ material = "Be", length = "2 mm", wall_radius = "1 cm", divergence = "0 mrad", position_bins = 5 }}]
+    beam_energy_entry = "18 MeV"
+    beam_current = "1 mA"
+    beam_radius_entry = "1 mm"
+    angle_bin_width = "30 deg"
+    energy_bin_width = "0.1 MeV"
+    nuclear_data = ['{LIB_BE}']
+    """
+    path = tmp_path / "input.toml"
+    path.write_text(text)
+    settings = load_input(path)["photons"]
+    assert settings["source"]["particle"] == "photon"
+    s = run_case("photons", settings, output_dir=tmp_path, plots=False)
+    assert s.particle.name == "photon" and s.yield_total > 0
+    path.write_text(text.replace('"photon"', '"gluon"'))
+    with pytest.raises(ValueError, match="particle must be one of"):
+        load_input(path)
+
+
+def test_plot_label():
+    assert _plot_label("184W(p,xg)") == "$^{184}$W(p,xγ)"
+
+
+def test_thick_tungsten_photons(library):
+    """Photons from a heavy target: a continuum, nearly isotropic."""
+    s = thick(W184, "proton", 30.0, [library(ENDFB)], "photon")
+    per_sr = sum(s.neutrons.values()).sum(axis=(0, 2)) / s.solid_angles_out
+    assert np.ptp(per_sr) / per_sr.mean() < 0.02

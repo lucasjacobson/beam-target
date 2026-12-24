@@ -432,7 +432,54 @@ charged-particle file of TENDL-2025 (any beam, any variant) has a fission channe
 FENDL-3.2c's deuteron files (which come from TENDL-2011) or ENDF/B-VIII.1's. The code warns when
 an actinide's evaluation has no fission channel, or when it has no evaluation at all.
 
-**Choosing data.** The libraries can differ a lot for light targets. For p + ⁹Be, ENDF/B-VIII.1,
+### Photons and light ions
+
+With `particle` set to another particle than `"neutron"`, the same evaluations give its
+production: every channel of the beam's reactions that lists it, merged into one reaction
+(`p9Be_xg` for photons). Everything above about libraries and interpolation applies, and:
+
+- **Photons** are read from MF=6 (LAW=1, continuum and discrete lines, and LAW=2), and shifted
+  from the center-of-mass frame to the lab exactly within each angle bin. They are mixed between
+  incident energies as the evaluation says, since a photon line stays at its energy.
+- **Light ions** include the undetected partner of a two-body channel (LAW=4), going the
+  opposite way, and all the particles of a phase-space breakup (LAW=6), such as the protons of
+  D(p,np)H.
+- **Only prompt particles** of the beam's nuclear reactions are given: no decay photons, no
+  bremsstrahlung or atomic x-rays, and no elastic scattering.
+- **DROSG has neutrons only**, so it is skipped, and so is an evaluation that does not give the
+  particle, in favor of the next library's. If none gives it, the first evaluation still
+  sets the beam's nuclear losses, and a warning says that the particle is missing.
+- **Many evaluations give no photons:** none of ENDF/B-VIII.1's for alphas, and few of its files
+  for light targets. In ENDF/B, p + T and ³He + ⁷Li give photons in MF=12-15, which are not read
+  (with a warning). Some files give photons for only part of their channels: the warning gives
+  the share of the non-elastic cross section without them (7% for 18 MeV p + ⁹Be).
+- **Evaluated line energies** can be coarse or wrong. FENDL-3.2c's p + ¹²C puts the 4.44 MeV line
+  of ¹²C in a 4.625-4.875 MeV bin at higher beam energies; ENDF/B's bin, 4.375-4.625 MeV, is right.
+
+Particles created per proton stopping in a thick target, against MCNP 6.3 with the same data
+(MCNP's statistical error is one standard deviation):
+
+| Target, beam, data | Particle | This code | MCNP | Ratio |
+|---|---|--:|--:|--:|
+| ¹⁸⁴W, 30 MeV, ENDF/B-VII.0 | photon | 3.296 × 10⁻² | 3.237 × 10⁻² ± 1.4% | 1.02 |
+| ¹²C, 30 MeV, FENDL-3.2c | photon | 5.466 × 10⁻³ | 5.408 × 10⁻³ ± 1.3% | 1.01 |
+| ¹²C, 30 MeV, ENDF/B-VII.0 | photon | 5.567 × 10⁻³ | 5.527 × 10⁻³ ± 1.3% | 1.01 |
+| | proton | 1.825 × 10⁻² | 1.811 × 10⁻² ± 1.2% | 1.01 |
+| | deuteron | 6.158 × 10⁻⁴ | 6.189 × 10⁻⁴ ± 6.6% | 0.99 |
+| | alpha | 3.726 × 10⁻² | 3.706 × 10⁻² ± 0.8% | 1.01 |
+| ⁹Be, 18 MeV, ENDF/B-VII.0 | photon | 2.625 × 10⁻⁴ | 2.654 × 10⁻⁴ ± 4.8% | 0.99 |
+| | proton | 7.778 × 10⁻³ | 8.579 × 10⁻³ ± 0.9% | **0.91** |
+| | deuteron | 4.191 × 10⁻³ | 4.131 × 10⁻³ ± 2.1% | 1.01 |
+| | triton | 6.09 × 10⁻⁵ | 6.83 × 10⁻⁵ ± 16% | 0.89 |
+| | alpha | 2.667 × 10⁻² | 2.669 × 10⁻² ± 0.8% | 1.00 |
+
+The proton difference for ⁹Be is not explained: the proton production cross section agrees with
+that in MCNP's own data table to four digits from 5 to 25 MeV. Helions were not compared, and no
+photon or light-ion result has been compared with measurements.
+
+### Choosing data
+
+The libraries can differ a lot for light targets. For p + ⁹Be, ENDF/B-VIII.1,
 FENDL-3.2c and TENDL-2021 hold the same evaluation (LANL, 1988; TENDL-2021 adopted it), but
 TENDL-2025's model calculation gives only 44-62% of its neutrons between 10 and 70 MeV. TENDL
 is the only library for most targets and for tritons, ³He, and alphas, so it is a fallback: check

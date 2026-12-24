@@ -113,6 +113,7 @@ EXAMPLE_CASES = [
     "p_Li_thin",
     "t_D2",
     "p_Be_thick",
+    "p_Be_photons",
     "DT50_gaussian",
     "DT50_wobbled",
     "DT50_srim",
@@ -168,6 +169,8 @@ def test_example_cases_show_their_features(example_sources):
     assert s["t_D2"].reactions_present() == ["tD"]
     assert s["p_Be_thick"].reactions_present() == ["p9Be_xn"]
     assert s["p_Be_thick"].beam_energy_grid[-1] == 0  # The protons stop in the beryllium
+    assert s["p_Be_photons"].reactions_present() == ["p9Be_xg"]
+    assert list(s["p_Be_photons"].beam_energy_grid) == list(s["p_Be_thick"].beam_energy_grid)
     assert s["DT50_srim"].stopping_power == "srim"
     assert s["DT50_beam_stops"].beam_energy_grid[-1] == 0
     assert s["DT50_beam_stops"].backstop_power == 0

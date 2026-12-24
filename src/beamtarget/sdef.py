@@ -119,8 +119,9 @@ class SdefCard:
         # Notes on using the source
         s += "c\n"
         s += "c     Using this source:\n"
-        s += "c     - Tallies are per source neutron: multiply them by yield_total\n"
-        s += f"c       ({self.yield_total:.6e} n/s) for absolute rates.\n"
+        name = self.particle.name
+        s += f"c     - Tallies are per source {name}: multiply them by yield_total\n"
+        s += f"c       ({self.yield_total:.6e} {self.rate_unit}) for absolute rates.\n"
         s += f"c     - The beam enters at ({point(entry)}) cm, travels along {direction} and\n"
         s += (
             f"c       reaches the backstop at ({point(backstop)}) cm, {length:.6g} cm further on.\n"
@@ -130,8 +131,9 @@ class SdefCard:
         if isotropic:
             s += "c     - Emission is isotropic, with one energy spectrum for all positions.\n"
         else:
-            s += "c     - Neutron energy depends on emission angle but not on position along the\n"
-            s += "c       beam: the drop in neutron energy as the beam slows is averaged out.\n"
+            s += f"c     - {name.capitalize()} energy depends on emission angle but not on position"
+            s += " along the\n"
+            s += f"c       beam: the drop in {name} energy as the beam slows is averaged out.\n"
             s += "c       This is a limitation of MCNP: an SDEF distribution can depend on only\n"
             s += "c       one other variable, so energy depends on direction (ERG = FDIR) and\n"
             s += "c       cannot also depend on position along the beam.\n"
@@ -143,7 +145,7 @@ class SdefCard:
 
         # SDEF card
         s += "c\n"
-        s += "  sdef  par = n\n"
+        s += f"  sdef  par = {self.particle.mcnp}\n"
         s += f"        pos = {point(pos)}\n"
         s += f"        axs = {axs}\n"
         s += f"        vec = {vec}\n"
@@ -255,7 +257,7 @@ class SdefCard:
                     # No neutrons at these angles (sp2 gives them zero probability), but the
                     # distribution must still be valid: use the spectrum over all angles
                     spectra = {rxn: np.sum(self.neutrons[rxn], (0, 1)) for rxn in self.reactions}
-                    note = "; no neutrons, never sampled"
+                    note = f"; no {name}s, never sampled"
                 si, sp = self._sdef_energy_bins(spectra, trim=True)
                 s += (
                     f"  sc{sid:<3d} Energy distribution "

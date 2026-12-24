@@ -19,13 +19,14 @@ from .plots import ALL_REACTIONS, _plot_label, sum_on_common_grid, surface_densi
 
 def read_surfaces(path, reactions=None, energy=None):
     """Return [(title, angles, energies, density, unit)] for the reactions in a source.h5 (all,
-    or those named), for the web page (see webview.py), with the neutron energies in the file's unit;
+    or those named), for the web page (see webview.py), with the particle energies in the file's unit;
     energy = (low, high), in that unit, keeps only that range. "all" names the sum over the
     reactions, which comes last by default when there are several."""
     with h5py.File(path, "r") as f:
         name = f.attrs.get("name", path)
-        found = [k.removeprefix("neutrons_") for k in f if k.startswith("neutrons_")]
-        present = [rxn for rxn in found if np.any(f[f"neutrons_{rxn}"][()] > 0)]
+        particle = str(f.attrs.get("particle", "neutron"))
+        found = [k.removeprefix(f"{particle}s_") for k in f if k.startswith(f"{particle}s_")]
+        present = [rxn for rxn in found if np.any(f[f"{particle}s_{rxn}"][()] > 0)]
         key, all_label = ALL_REACTIONS
         unknown = sorted(set(reactions or []) - set(found) - {key})
         if unknown:
@@ -38,15 +39,15 @@ def read_surfaces(path, reactions=None, energy=None):
         surfaces = []
         for rxn in reactions:
             if rxn == key:
-                grids = [f[f"neutron_energy_grid_{r}"] for r in present]
+                grids = [f[f"{particle}_energy_grid_{r}"] for r in present]
                 unit = str(grids[0].attrs.get("units", "MeV"))
-                by_angle = [np.sum(f[f"neutrons_{r}"][()], 0) for r in present]
+                by_angle = [np.sum(f[f"{particle}s_{r}"][()], 0) for r in present]
                 grid, total = sum_on_common_grid([g[()] for g in grids], by_angle)
                 angles, energies, density = surface_density(f["angle_grid"][()], grid, total[None])
                 label = all_label
             else:
-                data = f[f"neutrons_{rxn}"]
-                grid = f[f"neutron_energy_grid_{rxn}"]
+                data = f[f"{particle}s_{rxn}"]
+                grid = f[f"{particle}_energy_grid_{rxn}"]
                 unit = str(grid.attrs.get("units", "MeV"))
                 angles, energies, density = surface_density(f["angle_grid"][()], grid[()], data[()])
                 label = _plot_label(str(data.attrs.get("reaction", rxn)))
@@ -54,12 +55,13 @@ def read_surfaces(path, reactions=None, energy=None):
                 keep = (energies >= energy[0]) & (energies <= energy[1])
                 if np.count_nonzero(keep) < 2:
                     raise SystemExit(
-                        f"{path}: {rxn} has no neutrons between {energy[0]} and {energy[1]} {unit}"
+                        f"{path}: {rxn} has no {particle}s between {energy[0]} and {energy[1]} "
+                        f"{unit}"
                     )
                 energies, density = energies[keep], density[:, keep]
             surfaces.append(
                 (
-                    f"{label} neutron energy against emission angle ({name})",
+                    f"{label} {particle} energy against emission angle ({name})",
                     angles,
                     energies,
                     density,
@@ -86,7 +88,7 @@ def main(argv=None):
         nargs=2,
         type=float,
         metavar=("LOW", "HIGH"),
-        help="neutron energies, in the file's unit (that of the case's energy_bin_width)",
+        help="particle energies, in the file's unit (that of the case's energy_bin_width)",
     )
     parser.add_argument(
         "--html",

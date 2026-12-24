@@ -13,7 +13,7 @@ from regression_cases import unpacked_library
 
 from beamtarget import BeamTarget, Material, Region, endf, load_input
 from beamtarget.endf import (
-    NeutronProduction,
+    ParticleProduction,
     _number,
     _parse_name,
     choose_variant,
@@ -61,7 +61,7 @@ def thick_be(beam, energy_MeV, nuclear_data, length=1.0, position_bins=60, **kw)
 
 
 def test_reads_proton_evaluation():
-    x = NeutronProduction(P_BE9)
+    x = ParticleProduction(P_BE9)
     assert (x.beam, x.target, x.emax) == ("p", (4, 9), 113.0)
     assert [(c.mt, c.law) for c in x.channels] == [(5, 1)] + [(mt, 2) for mt in range(50, 56)]
     # Below the (p,n) threshold of 2.06 MeV there are no neutrons
@@ -80,14 +80,14 @@ def unpacked(tmp_path_factory):
 def test_kalbach_slope_from_systematics(unpacked):
     """ENDF/B-VIII.1's p + 184W gives Kalbach-Mann distributions without the slope (taken from
     the systematics) and with histogram outgoing energies."""
-    x = NeutronProduction(unpacked("ENDF-B-VIII.1") / "protons" / "p-074_W_184.endf")
+    x = ParticleProduction(unpacked("ENDF-B-VIII.1") / "protons" / "p-074_W_184.endf")
     assert (x.beam, x.target, x.emax) == ("p", (74, 184), 150.0)
     dist = x.channels[0].distributions[5]
     assert dist.kind == "kalbach" and dist.params.shape[1] == 1 and dist.lep == 1
 
 
 def test_reads_tendl_evaluation(unpacked):
-    x = NeutronProduction(unpacked("TENDL-2025") / "h" / "h-Li007.tendl")
+    x = ParticleProduction(unpacked("TENDL-2025") / "h" / "h-Li007.tendl")
     assert (x.beam, x.target, x.emax) == ("h", (3, 7), 200.0)
     assert x.missing_fraction(30.0) == 0
 
@@ -102,7 +102,7 @@ def test_lab_spectrum_conserves_the_total(path, energy, unpacked):
     if isinstance(path, str):  # In a compressed library
         library, rest = path.split("/", 1)
         path = unpacked(library) / rest
-    x = NeutronProduction(path)
+    x = ParticleProduction(path)
     angles = np.arange(0, 181, 10.0)
     top = x.max_lab_energy(energy)
     edges = np.arange(0, np.ceil(top / 0.1) * 0.1 + 0.05, 0.1)
@@ -129,7 +129,7 @@ def test_continuum_is_mixed_by_unit_base():
     edge moves with the beam energy. Mixed literally (INT=2), it jumped to near the 18 MeV
     edge just above 16 MeV: a stripe in a thick target, and neutrons above what the
     reaction can give."""
-    x = NeutronProduction(P_BE9)
+    x = ParticleProduction(P_BE9)
     assert all(c.unit_base for c in x.channels if c.law == 1)
     edges = np.arange(0, 20.0001, 0.05)
 
@@ -144,7 +144,7 @@ def test_continuum_is_mixed_by_unit_base():
 
 def test_two_body_channels_at_each_beam_energy():
     """two_body_spectrum, at one beam energy, gives the two-body part of lab_spectrum."""
-    x = NeutronProduction(P_BE9)
+    x = ParticleProduction(P_BE9)
     angles = np.arange(0, 181, 10.0)
     edges = np.arange(0, 12.05, 0.1)
     full, total = x.lab_spectrum(12.0, angles, edges, num_cm_angles=360)
@@ -161,7 +161,7 @@ def test_two_body_channels_at_each_beam_energy():
 def test_kalbach_slope_systematics(unpacked):
     """The slope grows with the emitted energy; separation energies are sensible (a
     neutron is bound by roughly 6-8 MeV in 12C, the compound of alpha + 9Be)."""
-    x = NeutronProduction(unpacked("ENDF-B-VIII.1") / "protons" / "p-074_W_184.endf")
+    x = ParticleProduction(unpacked("ENDF-B-VIII.1") / "protons" / "p-074_W_184.endf")
     a = x.kalbach_slope(40.0, np.array([1.0, 10.0, 30.0]))
     assert np.all(np.diff(a) > 0) and np.all(a > 0)
     assert 3 < separation_energy(6, 13, 6, 12, (0, 1)) < 10
@@ -249,9 +249,11 @@ def test_tendl2025_variants():
     d = find_evaluation(TENDL25_VARIANTS, "d", (4, 9), E_max=70)
     assert Path(p).name == "p-Be009.tendl"
     assert Path(d).name == "d-Be009-mt.tendl"
-    mt = NeutronProduction(TENDL25_VARIANTS / "p-Be009" / "p-Be009-mt.tendl")
-    assert mt.missing_share(70) > 0.2 > NeutronProduction(p).missing_share(70)
-    assert NeutronProduction(TENDL25_VARIANTS / "p-Be009" / "p-Be009-s0.tendl").missing_share() == 0
+    mt = ParticleProduction(TENDL25_VARIANTS / "p-Be009" / "p-Be009-mt.tendl")
+    assert mt.missing_share(70) > 0.2 > ParticleProduction(p).missing_share(70)
+    assert (
+        ParticleProduction(TENDL25_VARIANTS / "p-Be009" / "p-Be009-s0.tendl").missing_share() == 0
+    )
 
 
 # --- Thick-target benchmarks against MCNP --------------------------------------------------
@@ -475,7 +477,7 @@ def test_slow_lab_neutrons_bin_smoothly_in_angle(path, energy):
     where the lab angle changes quickly with the CM energy. Pieces half an energy bin wide
     put them in separate angle bins (neighbors differing by tens of percent); the narrower
     pieces there keep the angular distribution smooth."""
-    x = NeutronProduction(path)
+    x = ParticleProduction(path)
     angles = np.arange(0, 180.5, 1.0)
     edges = np.arange(0, np.ceil(x.max_lab_energy(energy) / 0.1) * 0.1 + 0.05, 0.1)
     spectrum, _ = x.lab_spectrum(energy, angles, edges, num_cm_angles=1440, two_body=False)
@@ -618,7 +620,7 @@ def test_no_better_evaluation_from_two_body_levels_only():
 def test_every_neutron_product_of_a_section_is_read(fendl):
     """FENDL-3.2c's p + 7Li (JENDL-5) lists the MT=5 neutrons twice, below and above 10 MeV;
     reading only the first lost every neutron above 10 MeV."""
-    x = NeutronProduction(fendl / "proton" / "p_0328_3-Li-7.endf")
+    x = ParticleProduction(fendl / "proton" / "p_0328_3-Li-7.endf")
     assert [c.mt for c in x.channels].count(5) == 2
     assert x.production_cross_section(30.0) > 0.1  # b, all from the second product
     angles = np.arange(0, 181, 10.0)
@@ -630,7 +632,7 @@ def test_every_neutron_product_of_a_section_is_read(fendl):
 def test_lab_tables_with_histogram_spectra(fendl):
     """FENDL-3.2c's p + 12C gives its lab-frame (LAW=7) spectra as histograms (INT=1), and
     writes some exponents with a blank after the sign ("6.01200+ 3")."""
-    x = NeutronProduction(fendl / "proton" / "p_0625_6-C-12.endf")
+    x = ParticleProduction(fendl / "proton" / "p_0625_6-C-12.endf")
     assert set(x.channels[0].distributions[0].spectra[0].codes) == {1}
     angles = np.arange(0, 181, 10.0)
     edges = np.arange(0, np.ceil(x.max_lab_energy(70.0) / 0.1) * 0.1 + 0.05, 0.1)
@@ -716,14 +718,17 @@ def test_spectra_integrated_exactly_over_bins(histogram):
 P_D2 = ENDFB / "protons" / "p-001_H_002.endf"
 
 
-def test_phase_space_matches_three_body_kinematics():
-    """D(p,np)H neutrons (LAW=6) against breakup events sampled here from relativistic
+@pytest.mark.parametrize("particle", ["neutron", "proton"])
+def test_phase_space_matches_three_body_kinematics(particle):
+    """D(p,np)H neutrons and protons (LAW=6) against breakup events sampled here from relativistic
     three-body phase space, which conserve energy and momentum: the same mean energy and
     distributions in lab angle and energy."""
-    x = NeutronProduction(P_D2)
+    x = ParticleProduction(P_D2, particle)
     assert [(c.mt, c.law, c.frame) for c in x.channels] == [(28, 6, "cm")]
     E, n = 20.0, 1_000_000
     m_p, m_d, m_n = (endf.nuclear_mass(*za) for za in ((1, 1), (1, 2), (0, 1)))
+    # The particle, and the two others
+    m3, m_a, m_b = (m_n, m_p, m_p) if particle == "neutron" else (m_p, m_n, m_p)
     root_s = np.sqrt((m_p + m_d) ** 2 + 2 * m_d * E)
 
     def momentum(m, m1, m2):
@@ -731,14 +736,14 @@ def test_phase_space_matches_three_body_kinematics():
         return np.sqrt((m**2 - (m1 + m2) ** 2) * (m**2 - (m1 - m2) ** 2)) / (2 * m)
 
     rng = np.random.default_rng(1)
-    m_pp = rng.uniform(2 * m_p, root_s - m_n, n)  # Mass of the two protons together
-    p = momentum(root_s, m_n, m_pp)
-    weight = p * momentum(m_pp, m_p, m_p)  # Three-body phase space per unit m_pp
+    m_ab = rng.uniform(m_a + m_b, root_s - m3, n)  # Mass of the two others together
+    p = momentum(root_s, m3, m_ab)
+    weight = p * momentum(m_ab, m_a, m_b)  # Three-body phase space per unit m_ab
     mu = rng.uniform(-1, 1, n)
-    e = np.sqrt(p**2 + m_n**2)
+    e = np.sqrt(p**2 + m3**2)
     beta = np.sqrt(E * (E + 2 * m_p)) / (E + m_p + m_d)
     gamma = 1 / np.sqrt(1 - beta**2)
-    E_lab = gamma * (e + beta * p * mu) - m_n
+    E_lab = gamma * (e + beta * p * mu) - m3
     angle = np.degrees(np.arctan2(p * np.sqrt(1 - mu**2), gamma * (p * mu + beta * e)))
 
     angles, edges = np.arange(0, 181, 20.0), np.arange(0, 19.0, 1.0)
@@ -752,7 +757,7 @@ def test_phase_space_matches_three_body_kinematics():
 
 def test_phase_space_at_the_threshold():
     """Where the cross section starts, the neutrons move with the center of mass."""
-    x = NeutronProduction(P_D2)
+    x = ParticleProduction(P_D2)
     E = 3.3390  # Just below the threshold by the masses; the file's is 3.3371 MeV
     edges = np.arange(0, 1.01, 0.1)
     spectrum, total = x.lab_spectrum(E, np.arange(0, 181, 10.0), edges)
@@ -764,7 +769,7 @@ def test_phase_space_at_the_threshold():
 def test_isotropic_two_body_channels(unpacked):
     """ENDF/B-VIII.1's 18O(a,n) levels (LAW=3) are two-body lines, isotropic in the CM: even
     in lab energy between the kinematic limits."""
-    x = NeutronProduction(unpacked("ENDF-B-VIII.1") / "alphas" / "a-008_O_018.endf")
+    x = ParticleProduction(unpacked("ENDF-B-VIII.1") / "alphas" / "a-008_O_018.endf")
     levels = [c for c in x.channels if 50 <= c.mt <= 54]
     assert len(levels) == 5 and all(c.law == 2 and c.frame == "cm" for c in levels)
     x.channels = levels[:1]
@@ -780,7 +785,7 @@ def test_isotropic_two_body_channels(unpacked):
 def test_total_production_is_not_a_reaction():
     """MT=201 (total neutron production) is the sum of the neutron channels; counted as one
     more reaction, it doubled the beam lost to them."""
-    x = NeutronProduction(ENDFB / "alphas" / "a-004_Be_009.endf")
+    x = ParticleProduction(ENDFB / "alphas" / "a-004_Be_009.endf")
     channels = {c.mt: c.xs for c in x.channels}
     for E in (3.0, 6.0, 10.0):
         reactions = sum(xs(E * 1e6)[0] for xs in channels.values())
@@ -805,7 +810,7 @@ def thin_solid(atoms, energy_MeV, nuclear_data, beam="proton"):
 def test_elastic_only_evaluation():
     """ENDF/B-VIII.1's p + 1H has only elastic scattering: read without error (it stopped the
     case), and hydrogen in the target changes nothing but the density of the rest."""
-    x = NeutronProduction(ENDFB / "protons" / "p-001_H_001.endf")
+    x = ParticleProduction(ENDFB / "protons" / "p-001_H_001.endf")
     assert x.elastic_only and x.channels == []
     assert x.missing_fraction(3.0) == 0 and x.missing_share() == 0
     assert x.nonelastic_cross_section(3.0)[0] == 0
@@ -824,7 +829,7 @@ def test_unsupported_evaluation_is_skipped_with_a_warning(tmp_path):
     assert text.count(line) == 1
     broken.write_text(text.replace(line, line.replace("0          6", "0          5")))
     with pytest.raises(NotImplementedError, match="LAW=5"):
-        NeutronProduction(broken)
+        ParticleProduction(broken)
 
     s = thin_solid({"D": 1}, 10.0, [broken.parent, ENDFB])
     [message] = s.warnings

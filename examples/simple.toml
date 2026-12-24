@@ -1,6 +1,6 @@
 # A simple input file: one case, a deuteron beam into a target chamber of 90% tritium D/T
 # gas, with the pressure and current given. It uses every setting that can be given together;
-# beam, stopping_power, and beam_direction are set to their defaults, to show them. Left out, as
+# beam, particle, stopping_power, and beam_direction are set to their defaults, to show them. Left out, as
 # alternatives to what is given here: yield_total (instead of beam_current), beam_energy_backstop
 # (to calculate a length, pressure, or density instead), density (instead of pressure and
 # temperature), entry_position (instead of backstop_position), and atoms with density for a
@@ -29,6 +29,9 @@ position_bins     = 140     # position bins
 # Beam particle: "proton" or "1H", "deuteron" or "2H", "triton" or "3H", "helion" or "3He",
 # "alpha" or "4He"
 beam                = "deuteron"
+# Particle the source emits: "neutron", or from evaluated data (nuclear_data) "photon", "proton",
+# "deuteron", "triton", "helion", or "alpha"
+particle            = "neutron"
 regions             = ["chamber"]
 beam_energy_entry   = "300 keV"
 beam_current        = "50 mA"

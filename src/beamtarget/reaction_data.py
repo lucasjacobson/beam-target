@@ -104,6 +104,11 @@ class ReactionData:
         Only reactions whose target isotope is present are kept: a beam has no reaction (and
         no yield in the outputs) for an isotope the targets do not hold.
 
+        For a particle other than neutrons, "drosg" gives nothing, and an evaluation without
+        that particle is passed over too. If every evaluation of an isotope lacks it, the first
+        is still used, for its non-elastic cross section (the loss of beam particles), and
+        yields none; check_channels warns.
+
         An evaluation that ends below the beam energy at entry is skipped, and the search goes
         on to the next library (check_channels warns if no library then covers the isotope). So is
         one in a format the code does not support (check_channels warns, as the libraries
@@ -118,12 +123,15 @@ class ReactionData:
         present = sorted(
             {za for m in self.unique_materials() for za, f in m.isotope_fractions.items() if f > 0}
         )
-        drosg = [r for r in REACTIONS.values() if r.beam == self.beam]
+        neutrons = self.particle.name == "neutron"
+        drosg = [r for r in REACTIONS.values() if r.beam == self.beam and neutrons]
         E_entry = self.beam_energy_entry / MEV
         claimed = {}  # (Z, A) -> DROSG or EndfReaction
         self.skipped_data = {}  # (Z, A) -> evaluations skipped for ending below the beam energy
+        self.unread_data = {}  # (Z, A) -> evaluations passed over for not giving the particle
         self.unsupported_data = {}  # (Z, A) -> why each evaluation that cannot be read was skipped
         for za in present:
+            without = None  # The first evaluation that does not give the particle
             for entry in self.nuclear_data:
                 if entry == DROSG:
                     if any(r.target == za for r in drosg):
@@ -134,7 +142,7 @@ class ReactionData:
                         path = find_evaluation(entry, self.beam, za, E_max=E_entry)
                         if not path:
                             continue
-                        reaction = EndfReaction(path, library=entry)
+                        reaction = EndfReaction(path, entry, self.particle.name)
                     except NotImplementedError as e:
                         self.unsupported_data.setdefault(za, []).append(str(e))
                         continue
@@ -145,8 +153,18 @@ class ReactionData:
                             f"{path} (ends at {reaction.production.emax * MEV / KEV:g} keV)"
                         )
                         continue
+                    if not neutrons and not reaction.production.channels:
+                        why = f"{path} gives no {self.particle.plural}"
+                        if self.particle.name == "photon" and reaction.production.other_photons:
+                            why = f"{path} gives photons in MF=12 or 13, which are not read"
+                        self.unread_data.setdefault(za, []).append(why)
+                        without = without or reaction
+                        continue
                     claimed[za] = reaction
                     break
+            else:
+                if without is not None:
+                    claimed[za] = without
 
         self.reactions = {}
         self.reaction_data = {}
@@ -226,9 +244,12 @@ class ReactionData:
         those neutrons are missing from the results.
 
         Sets self.warnings (list of messages, also logged as warnings and written to the
-        summary).
+        summary). For a particle other than neutrons, see _check_other_particle.
         """
         self.warnings = []
+        if self.particle.name != "neutron":
+            self._check_other_particle()
+            return
         E = self.beam_energy_entry / MEV
         beam = BEAMS[self.beam]
         where = {}  # (Z, A) -> names of the materials holding it
@@ -255,13 +276,7 @@ class ReactionData:
                 )
                 self.warnings.append(message)
                 logger.warning(f"{self.name}: warning: {message}")
-        for za, reasons in sorted(self.unsupported_data.items()):
-            used = self.data_for(za)
-            message = (
-                f"an evaluation for {BEAMS[self.beam].description}s on {atom_name(*za)} is in a "
-                f"format that is not supported, so {used or 'no data'} is used instead: "
-                + "; ".join(reasons)
-            )
+        for message in self._unsupported_messages():
             self.warnings.append(message)
             logger.warning(f"{self.name}: warning: {message}")
         for za in sorted(where):
@@ -323,6 +338,66 @@ class ReactionData:
                 if better:
                     self.warnings.append(better)
                     logger.warning(f"{self.name}: warning: {better}")
+
+    def _unsupported_messages(self):
+        """A warning for each isotope with evaluations skipped for their format."""
+        return [
+            f"an evaluation for {BEAMS[self.beam].description}s on {atom_name(*za)} is in a "
+            f"format that is not supported, so {self.data_for(za) or 'no data'} is used instead: "
+            + "; ".join(reasons)
+            for za, reasons in sorted(self.unsupported_data.items())
+        ]
+
+    def _check_other_particle(self):
+        """Warn where the case's particle (not neutrons) is missing from the data: isotopes with
+        no data for it (if the beam reaches COULOMB_FRACTION of the Coulomb barrier),
+        evaluations whose channels do not cover the non-elastic cross section, and for photons
+        those with channels that give none, or with no fission for an actinide."""
+        E = self.beam_energy_entry / MEV
+        energy = f"{self.beam_energy_entry / KEV:g} keV"
+        beam, plural = BEAMS[self.beam], self.particle.plural
+        evaluated = {r.target: r for r in self.reactions.values()}
+        present = {za for m in self.materials for za, f in m.isotope_fractions.items() if f > 0}
+        messages = self._unsupported_messages()
+        for za in sorted(present):
+            barrier = coulomb_barrier(beam.Z, beam.A, *za)
+            if cm_energy(self.beam, za, E) < COULOMB_FRACTION * barrier:
+                continue
+            reaction = evaluated.get(za)
+            if reaction is None or not reaction.production.channels:
+                why = self.unread_data.get(za, []) + [
+                    f"skipped {s}" for s in self.skipped_data.get(za, [])
+                ]
+                messages.append(
+                    f"no {plural} from {atom_name(*za)}: the nuclear_data libraries give none that "
+                    f"can be used for {beam.description}s on it at {energy}"
+                    + (f" ({'; '.join(why)})" if why else "")
+                )
+                continue
+            production = reaction.production
+            name = f"the {reaction.label} evaluation ({os.path.basename(reaction.path)})"
+            missing = production.missing_fraction(E)
+            if missing > ENDF_MISSING_WARNING:
+                messages.append(
+                    f"{name} gives channels for only {1 - missing:.0%} of its non-elastic cross "
+                    f"section at {energy}, so the {plural} of the rest are missing"
+                )
+            if self.particle.name != "photon":
+                continue
+            silent = production.silent_fraction(E)
+            if silent > ENDF_MISSING_WARNING:
+                messages.append(
+                    f"{name} gives no photon data for channels making up {silent:.0%} of its "
+                    f"non-elastic cross section at {energy}, so any photons of theirs are missing"
+                )
+            if za[0] >= FISSION_MIN_Z and 18 not in production.parts:
+                messages.append(
+                    f"{name} gives no fission (MT=18) channel, so the photons of fission may be "
+                    "missing"
+                )
+        for message in messages:
+            self.warnings.append(message)
+            logger.warning(f"{self.name}: warning: {message}")
 
     def better_evaluation(self, za, E):
         """Return a message naming an evaluation that gives the neutrons of a built-in

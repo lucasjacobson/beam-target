@@ -1,4 +1,4 @@
-"""Beam-target neutron source term for Monte Carlo transport codes.
+"""Beam-target source terms, of neutrons or another particle, for Monte Carlo transport codes.
 
 A beam of protons, deuterons, tritons, 3He, or alphas passes through one or more regions,
 each filled with a gas or solid material, and makes neutrons in reactions with the target
@@ -15,6 +15,11 @@ its state, a length, a wall radius, and the beam divergence. The calculation:
    energy and angle of the neutron from each center-of-mass angle (relativistic two-body
    kinematics); for evaluated data, each channel's neutron spectrum, converted to the lab.
 4. Tallies neutrons onto the output (position, lab angle, energy) mesh.
+
+A case makes the source of one emitted particle: neutrons by default, or photons or light ions
+(nuclear.PARTICLES), which come from evaluated data only. Attributes and methods named for
+neutrons (such as BeamTarget.neutrons) hold the case's particle, whichever it is; the outputs
+name it.
 
 The result can be written as an HDF5 file, as an MCNP SDEF source card, as text files, and
 as plots. The caller chooses every output path.
@@ -39,7 +44,7 @@ This module holds BeamTarget with its inputs, meshes, and the beam (slowing, scr
 and power). BeamTarget's other methods come from its parent classes, one per module:
 
 - reaction_data.ReactionData: which reactions and data to use, and what the data leave out
-- spectra.Spectra: the neutrons of each reaction, by position, angle, and energy
+- spectra.Spectra: the particles made by each reaction, by position, angle, and energy
 - results.Results: the summary, source.h5, and the text files
 - sdef.SdefCard: the MCNP SDEF card
 - plots.Plots: the plots
@@ -58,7 +63,7 @@ import numpy as np
 from . import stopping
 from .config import resolve_nuclear_data
 from .material import Material, Region, get_molecule_density
-from .nuclear import BEAMS, atomic_mass, beam_key, two_body_energy_range
+from .nuclear import BEAMS, PARTICLES, atomic_mass, beam_key, two_body_energy_range
 from .openmc_source import gaussian_radial_density
 from .plots import Plots
 from .reaction_data import ReactionData
@@ -86,6 +91,13 @@ NO_NEUTRONS = (
     "no neutrons are produced. Check that the target holds an isotope the beam makes neutrons "
     "with (see nuclear.REACTIONS), that the beam energy is above the reaction's threshold or the "
     "start of its cross-section data, and that the beam is not scraped away entirely."
+)
+# The same for another particle
+NO_PARTICLES = (
+    "no {plural} are produced. They come only from evaluated libraries (nuclear_data; the "
+    "built-in DROSG data give neutrons only): check that one has an evaluation of this beam on "
+    "an isotope of the target that gives {plural}, that the beam energy is above the reaction's "
+    "threshold, and that the beam is not scraped away entirely."
 )
 
 # Physical constants (exact SI values)
@@ -168,6 +180,10 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             wobbled around (the time average is used); None or 0 for none.
         beam_max_radius: For a Gaussian beam: its own outer radius [cm], within which all of
             the current lies (the profile is renormalized there, not scraped); None for none.
+        particle: The emitted particle the source is made of, one of nuclear.PARTICLES:
+            "neutron" (default), "photon", "proton", "deuteron", "triton", "helion", or
+            "alpha". All but neutrons need evaluated data (nuclear_data). yield_total and
+            energy_bin_width are then this particle's.
     """
 
     def __init__(
@@ -189,6 +205,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         beam_sigma=None,
         beam_wobble_radius=None,
         beam_max_radius=None,
+        particle="neutron",
     ):
         t0 = time.time()
 
@@ -228,6 +245,10 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             self.beam = beam_key(beam)  # The BEAMS key, such as "d"
         except ValueError as e:
             raise ValueError(f"{self.name}: {e}") from None
+        if particle not in PARTICLES:
+            names = ", ".join(f'"{n}"' for n in PARTICLES)
+            raise ValueError(f"{self.name}: particle must be one of {names}, got {particle!r}")
+        self.particle = PARTICLES[particle]
         # The entries as given (names or directories) and what each resolves to
         try:
             self.nuclear_data_given, self.nuclear_data = resolve_nuclear_data(nuclear_data)
@@ -814,12 +835,12 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
                 * self.beam_fraction_mids
             )
         if yield_per_A == 0:
-            raise ValueError(f"{self.name}: {NO_NEUTRONS}")
+            raise ValueError(f"{self.name}: {self._no_particles()}")
         self.beam_current = self.requested_yield_total / yield_per_A
         logger.debug(
             f"{self.name}: beam current = {self.beam_current / MILLIAMPERE:.6g} mA for a total "
-            "neutron yield of "
-            f"{self.requested_yield_total:.4e} n/s"
+            f"{self.particle.name} yield of "
+            f"{self.requested_yield_total:.4e} {self.rate_unit}"
         )
 
     def calculate_beam_current(self):
@@ -978,7 +999,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
                     factor = worst / (MESH_LINE_SHIFT * width)
                     needed = max(needed, int(np.ceil(MESH_MARGIN * substeps * factor)))
                     problems.append(
-                        f"neutron lines move {worst / width:.2g} energy bins per step, so the "
+                        f"{self.particle.name} lines move {worst / width:.2g} energy bins per step, so the "
                         "energy spectrum can show stripes"
                     )
                 if problems:
@@ -1024,19 +1045,29 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             self.neutron_scrape_fractions[rxn] = (
                 1 - self.yields[rxn] / unscraped if unscraped > 0 else 0.0
             )
-            logger.debug(f"{self.name}: {rxn} neutron yield = {self.yields[rxn]:.4e} n/s")
+            logger.debug(
+                f"{self.name}: {rxn} {self.particle.name} yield = {self.yields[rxn]:.4e} "
+                f"{self.rate_unit}"
+            )
 
         self.yield_total = sum(self.yields.values())
         if self.yield_total == 0:
-            raise ValueError(f"{self.name}: {NO_NEUTRONS}")
+            raise ValueError(f"{self.name}: {self._no_particles()}")
         self.neutron_scrape_fraction = (
             sum(self.yields[rxn] * self.neutron_scrape_fractions[rxn] for rxn in self.reactions)
             / self.yield_total
         )
         logger.debug(
-            f"{self.name}: total neutron yield = {self.yield_total:.4e} n/s, "
+            f"{self.name}: total {self.particle.name} yield = {self.yield_total:.4e} "
+            f"{self.rate_unit}, "
             f"{self.neutron_scrape_fraction * 100:.3f} % lost to beam scraping"
         )
+
+    def _no_particles(self):
+        """The error message when a case produces none of its particle."""
+        if self.particle.name == "neutron":
+            return NO_NEUTRONS
+        return NO_PARTICLES.format(plural=self.particle.plural)
 
     def unique_materials(self):
         """Return the materials used, each once, in order of first use."""

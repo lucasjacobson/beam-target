@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy.stats import binom, norm
 
 from beamtarget import BeamTarget, Region
 from beamtarget.config import ConfigError, config_path, load_config
@@ -158,8 +159,17 @@ def assert_counts_match(counts, probabilities, what):
     filled = (p > 0) & (p < 1)  # A bin holding everything carries no information
     if not np.any(filled):
         return
-    z = (counts[filled] - n * p[filled]) / np.sqrt(n * p[filled] * (1 - p[filled]))
-    assert np.max(np.abs(z)) < MAX_Z, f"{what}: max deviation {np.max(np.abs(z)):.1f} sigma"
+    counts, p = counts[filled], p[filled]
+    # The bins expecting less than one particle are also checked together, where an excess
+    # too small to see in any one of them shows
+    faint = n * p < 1
+    if np.any(faint) and not np.all(faint):
+        counts, p = np.append(counts, counts[faint].sum()), np.append(p, p[faint].sum())
+    # Exact binomial tails, as standard deviations of a normal distribution: the same as
+    # (counts - n p) / sqrt(n p (1 - p)) for many particles, and right for few
+    tail = np.minimum(binom.sf(counts - 1, n, p), binom.cdf(counts, n, p))
+    z = norm.isf(np.clip(tail, 1e-300, 0.5))
+    assert np.max(z) < MAX_Z, f"{what}: max deviation {np.max(z):.1f} sigma"
 
 
 def assert_mean_matches(values, mean, variance, what):

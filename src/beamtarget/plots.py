@@ -35,7 +35,9 @@ def _pyplot():
 
 def _plot_label(text):
     """Return a reaction label with its mass numbers as superscripts for matplotlib, such as
-    "9Be(p,xn)" as "$^{9}$Be(p,xn)": a number directly followed by an element symbol."""
+    "9Be(p,xn)" as "$^{9}$Be(p,xn)": a number directly followed by an element symbol. Emitted
+    photons, "xg", become x and a gamma."""
+    text = text.replace(",xg)", ",xγ)")
     return re.sub(r"(?<![\w^])(\d+)(?=[A-Z])", r"$^{\1}$", text)
 
 
@@ -159,6 +161,11 @@ class Plots:
             return 1e4, r"$\mu$m"
         return 1.0, "cm"
 
+    def _plot_names(self):
+        """Return the particle's name, the same capitalized, and what it is counted in, for
+        plot labels and file names."""
+        return self.particle.name, self.particle.name.capitalize(), self.particle.unit
+
     def _mark_regions(self, ax):
         """Draw dashed lines at the boundaries between regions."""
         scale, _ = self._position_units()
@@ -253,6 +260,7 @@ class Plots:
     @_plot_style
     def plot_neutron_position(self, directory):
         """Plot the neutrons per unit length against position, on linear and log scales."""
+        name, Name, count = self._plot_names()
         scale, unit = self._position_units()
         x = self.x_grid_out * scale
         lines = [
@@ -268,16 +276,16 @@ class Plots:
         for label, per_cm in lines:
             ax.stairs(per_cm, x, label=label, zorder=2)
         self._set_position_axis(ax)
-        ax.set_ylabel(rf"Neutrons per unit length [n/({unit}$\cdot$s)]")
-        ax.set_title(f"Neutron source along the beam ({self.name})")
+        ax.set_ylabel(rf"{Name}s per unit length [{count}/({unit}$\cdot$s)]")
+        ax.set_title(f"{Name} source along the beam ({self.name})")
         ax.set_ylim(bottom=0)
         ax.grid()
         ax.legend()
-        _save_figure(fig, os.path.join(directory, "neutron_position.png"), close=False)
+        _save_figure(fig, os.path.join(directory, f"{name}_position.png"), close=False)
 
         ax.set_yscale("log")
         ax.autoscale(axis="y")
-        _save_figure(fig, os.path.join(directory, "neutron_position_log.png"))
+        _save_figure(fig, os.path.join(directory, f"{name}_position_log.png"))
 
     @_plot_style
     def plot_neutron_angle(self, directory):
@@ -285,6 +293,7 @@ class Plots:
 
         The y axis is not forced to start at zero, so that small anisotropies show.
         """
+        name, Name, count = self._plot_names()
         lines = [
             (
                 _plot_label(self.reactions[rxn].label),
@@ -301,11 +310,11 @@ class Plots:
         ax.set_xlim(0, 180)
         ax.set_xticks(np.arange(0, 181, 30))
         ax.set_xlabel("Emission angle from the beam direction [degrees]")
-        ax.set_ylabel(r"Neutrons per steradian [n/(s$\cdot$sr)]")
-        ax.set_title(f"Neutron angular distribution ({self.name})")
+        ax.set_ylabel(rf"{Name}s per steradian [{count}/(s$\cdot$sr)]")
+        ax.set_title(f"{Name} angular distribution ({self.name})")
         ax.grid()
         ax.legend()
-        _save_figure(fig, os.path.join(directory, "neutron_angle.png"))
+        _save_figure(fig, os.path.join(directory, f"{name}_angle.png"))
 
     @_plot_style
     def plot_neutron_energy(self, directory):
@@ -323,6 +332,7 @@ class Plots:
         """
         from matplotlib.colors import LogNorm
 
+        name, Name, count = self._plot_names()
         present = self.reactions_present()
         width, unit = self.in_units(self.energy_bin_width, "neutron_energy")
         for key, label, grid, by_angle in self._energy_angle_sets():
@@ -339,31 +349,31 @@ class Plots:
                 cmap="Spectral_r",
                 norm=LogNorm(vmin=np.max(density) * 1e-4, vmax=np.max(density)),
             )
-            fig.colorbar(mesh, ax=ax, label=rf"Neutrons [n/({unit}$\cdot$s$\cdot$sr)]")
+            fig.colorbar(mesh, ax=ax, label=rf"{Name}s [{count}/({unit}$\cdot$s$\cdot$sr)]")
             ax.set_xlim(0, 180)
             ax.set_xticks(np.arange(0, 181, 30))
             ax.set_xlabel("Emission angle from the beam direction [degrees]")
-            ax.set_ylabel(f"Neutron energy [{unit}]")
+            ax.set_ylabel(f"{self.particle.name.capitalize()} energy [{unit}]")
             ax.grid()
-            ax.set_title(f"{label} neutron energy against emission angle ({self.name})")
-            _save_figure(fig, os.path.join(directory, f"neutron_energy_angle_{key}.png"))
+            ax.set_title(f"{label} {name} energy against emission angle ({self.name})")
+            _save_figure(fig, os.path.join(directory, f"{name}_energy_angle_{key}.png"))
 
         energy_grid, on_common_grid = self.neutrons_by_angle_and_energy()
         energy_grid = self.in_units(energy_grid, "neutron_energy")[0]
         self._plot_spectra(
             energy_grid,
             {rxn: np.sum(on_common_grid[rxn], 0) / width for rxn in present},
-            rf"Neutrons per unit energy [n/({unit}$\cdot$s)]",
-            f"Angle-integrated neutron energy spectrum ({self.name})",
-            os.path.join(directory, "neutron_energy"),
+            rf"{Name}s per unit energy [{count}/({unit}$\cdot$s)]",
+            f"Angle-integrated {name} energy spectrum ({self.name})",
+            os.path.join(directory, f"{name}_energy"),
         )
         first = self.angle_grid_out[1]
         self._plot_spectra(
             energy_grid,
             {rxn: on_common_grid[rxn][0] / self.solid_angles_out[0] / width for rxn in present},
-            rf"Neutrons per unit energy and solid angle [n/({unit}$\cdot$s$\cdot$sr)]",
-            f"Neutron energy spectrum at 0° (0–{first:g}° bin) ({self.name})",
-            os.path.join(directory, "neutron_energy_0deg"),
+            rf"{Name}s per unit energy and solid angle [{count}/({unit}$\cdot$s$\cdot$sr)]",
+            f"{Name} energy spectrum at 0° (0–{first:g}° bin) ({self.name})",
+            os.path.join(directory, f"{name}_energy_0deg"),
         )
 
     def _plot_spectra(self, energy_grid, spectra, ylabel, title, stem):
@@ -390,7 +400,7 @@ class Plots:
             peak = max(peak, np.max(values))
         ax.set_xlim(0, energy_grid[-1] + 0.05 * (energy_grid[-1] - energy_grid[0]))
         ax.set_ylim(0, 1.05 * peak if peak > 0 else 1)
-        ax.set_xlabel(f"Neutron energy [{unit}]")
+        ax.set_xlabel(f"{self.particle.name.capitalize()} energy [{unit}]")
         ax.set_ylabel(ylabel)
         ax.set_title(title)
         ax.grid()

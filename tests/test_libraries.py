@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from conftest import user_libraries
 
-from beamtarget.endf import NeutronProduction, library_index
+from beamtarget.endf import ParticleProduction, library_index
 from beamtarget.nuclear import BEAMS
 
 # Slow: skipped by default; run with pytest -m slow (see pyproject.toml)
@@ -22,7 +22,7 @@ PARTS = 4  # Each library's files for a beam are shared out between tests, to ru
 
 def check(path):
     """Read an evaluation and calculate a (coarse) spectrum from it at two beam energies."""
-    x = NeutronProduction(path)
+    x = ParticleProduction(path)
     angles = np.arange(0, 181, 30.0)
     for E in (0.3 * x.emax, 0.9 * x.emax):
         sigma = x.production_cross_section(E)

@@ -7,7 +7,7 @@ name = "beam-target"
 # The version comes from the git tags (setuptools-scm): "0.1.0" at the tag v0.1.0, and
 # "0.1.1.dev5+g1234abc" five commits after it, at commit 1234abc
 dynamic = ["version"]
-description = "Fast, deterministic neutron source terms for light ion beams in gas and solid targets, for MCNP and OpenMC"
+description = "Fast, deterministic neutron (and photon and light-ion) source terms for light ion beams in gas and solid targets, for MCNP and OpenMC"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
@@ -19,7 +19,7 @@ dependencies = ["numpy", "h5py", "matplotlib", "numba"]
 Repository = "https://github.com/lucasjacobson/beam-target"
 
 [project.optional-dependencies]
-dev = ["ruff", "pytest", "pytest-xdist"]
+dev = ["ruff", "pytest", "pytest-xdist", "scipy"]
 
 [project.scripts]
 beam-target = "beamtarget.cli:main"

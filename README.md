@@ -3,6 +3,7 @@
 [![tests](https://github.com/lucasjacobson/beam-target/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/lucasjacobson/beam-target/actions/workflows/tests.yml)
 
 Fast, deterministic neutron source terms for light ion beams in gas and solid targets, for MCNP and OpenMC.
+The photons and light ions the same reactions emit can be calculated too.
 
 An accelerator-driven neutron generator makes neutrons as a light-ion beam slows down in a gas
 or solid target, so each neutron's starting position, direction, and energy are all
@@ -25,6 +26,9 @@ is funded by SHINE Technologies.
   multi-body breakup, converted to the lab frame with relativistic kinematics, on a (position,
   angle, energy) mesh. Two-body lines (the DROSG reactions and the discrete levels of an
   evaluation) are split exactly at the bin edges, so they need no internal angle mesh.
+- **Photons and light ions:** `particle = "photon"` (or `"proton"`, `"deuteron"`, `"triton"`,
+  `"helion"`, or `"alpha"`) in a case gives the source of that particle instead, from evaluated
+  data. Photon lines are Doppler shifted and broadened by the recoil's motion.
 - **Solving for a setting:** give the beam energy wanted at the backstop, and the code finds
   a region's length, pressure, or density; give the neutron yield wanted, and it finds the
   beam current.
@@ -134,7 +138,7 @@ measurements, and how to choose between libraries.
 
 ## Validation
 
-The test suite (`python -m pytest -m ""`, about 730 tests) checks the physics and the outputs,
+The test suite (`python -m pytest -m ""`, about 850 tests) checks the physics and the outputs,
 including:
 
 - **MCNP and OpenMC sampling:** MCNP and OpenMC sample the generated sources, and the sampled
@@ -147,6 +151,10 @@ including:
   [data README](src/beamtarget/data/README.md)). This tests the calculation, not the data:
   for deuterons on uranium and protons on thorium, the data lack or may lack fission
   neutrons.
+- **Photons and light ions:** the photons, protons, deuterons, tritons, and alphas created in
+  thick targets are compared with MCNP 6.3's from the same data. They agree, except
+  that MCNP makes 10% more protons in 18 MeV p + ⁹Be, which is unexplained (see the
+  [data README](src/beamtarget/data/README.md#photons-and-light-ions)).
 - **Reference results:** yields for D/T gas targets are pinned, so that any change in them is
   deliberate.
 
@@ -180,6 +188,11 @@ including:
   misses channels that an evaluation in your libraries gives (such as FENDL-3.2c's p + ⁷Li
   above 3.7 MeV), a further warning names it and says to list it before `"drosg"`. A beam
   energy beyond the end of a built-in reaction's data is refused.
+- **Photons and light ions** come only from evaluated data, one kind per case. Only prompt
+  particles made by the beam's nuclear reactions are included: not decay photons,
+  bremsstrahlung, atomic x-rays, or elastically scattered beam particles, nor the photons that
+  neutrons make in the target (the transport code's job). Many evaluations give no photons,
+  ENDF/B-VIII.1's for alphas and for most light targets among them; a warning says so.
 - **Position mesh:** the beam is followed in `position_substeps` steps (default 10) across
   each position bin, and its energy is taken at the middle of each step. A warning names any
   region where the steps are too long: where the two-body neutron lines of neighboring steps

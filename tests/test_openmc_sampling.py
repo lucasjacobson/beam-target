@@ -8,10 +8,11 @@ transport run would, without transporting them. Skipped if it is not available.
 """
 
 import os
+from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import MAX_Z, assert_counts_match, assert_mean_matches
+from conftest import MAX_Z, assert_counts_match, assert_mean_matches, make_source
 
 openmc = pytest.importorskip("openmc")
 try:
@@ -19,12 +20,14 @@ try:
 except (ImportError, OSError):  # No compiled library
     pytest.skip("openmc.lib is not available", allow_module_level=True)
 
+from beamtarget import Material  # noqa: E402
 from beamtarget.openmc_source import get_openmc_sources  # noqa: E402
 
 # Slow: skipped by default; run with pytest -m slow (see pyproject.toml)
 pytestmark = pytest.mark.slow
 
 NUM_SAMPLES = 200_000
+ENDF_DIR = Path(__file__).parent / "data" / "endf" / "ENDF-B-VIII.1"
 
 # Placements: get_openmc_sources arguments, and the expected beam axis and entry point
 # ("backstop" means the backstop is at that point, so entry = backstop - L * axis)
@@ -150,6 +153,29 @@ def _bins(s, sampled):
     angle = np.degrees(np.arccos(np.clip(sampled["mu"], -1, 1)))
     j = np.minimum((angle / s.angle_bin_width).astype(int), s.num_angle_bins_out - 1)
     return i, j
+
+
+def test_photon_source(tmp_path):
+    """Photons of 18 MeV protons on beryllium: OpenMC samples photons, with the energies of the
+    3.56 MeV line of 6Li, Doppler shifted with the emission angle."""
+    s = make_source(
+        beam="proton", particle="photon", beam_energy_entry=18000.0, length=[0.2],
+        material=Material("Be", "solid", atoms={"Be": 1}, density=1.848), pressure=[None],
+        temperature=[None], divergence=[0.0], nuclear_data=[str(ENDF_DIR)],
+    )  # fmt: skip
+    s.write_hdf5(tmp_path / "source.h5", direction="+z")
+    sources = get_openmc_sources(tmp_path / "source.h5")
+    assert {str(source.particle) for source in sources} == {"photon"}
+    _, u, E = sample(tmp_path / "run", sources)
+    j = np.degrees(np.arccos(np.clip(u[:, 2], -1, 1))) // s.angle_bin_width
+    ((rxn, photons),) = s.neutrons.items()
+    by_angle = photons.sum(axis=0)
+    assert_counts_match(np.bincount(j.astype(int), minlength=18), by_angle.sum(axis=1), "angles")
+    lines = slice(340, 380)  # 3.4 to 3.8 MeV: all but about 1e-5 of the photons
+    assert by_angle[:, lines].sum() > 0.9999 * by_angle.sum()
+    for k in (0, 9, 17):
+        counts, _ = np.histogram(E[j == k], s.neutron_energy_grid[rxn][340:381])
+        assert_counts_match(counts, by_angle[k, lines], f"energies in angle bin {k}")
 
 
 def test_positions_along_the_beam(sampled, mixed_source):

@@ -20,7 +20,7 @@ import numpy as np
 
 from .config import DROSG, ConfigError, load_config, resolve_nuclear_data
 from .material import PHASES, POSITION_SUBSTEPS, Material, Region
-from .nuclear import BEAM_NAMES, BEAMS, beam_key
+from .nuclear import BEAM_NAMES, BEAMS, PARTICLES, beam_key
 from .parallel import set_parallel
 from .sdef import SDEF_DIRECTIONS
 from .slowing import STOPPING_POWERS
@@ -99,6 +99,9 @@ OPTIONAL_CASE_SETTINGS = {
     # Beam particle, see nuclear.BEAM_NAMES: "proton" or "1H", "deuteron" or "2H", "triton" or
     # "3H", "helion" or "3He", "alpha" or "4He"
     "beam": "deuteron",
+    # Emitted particle the source is made of, see nuclear.PARTICLES: "neutron", "photon",
+    # "proton", "deuteron", "triton", "helion", or "alpha" (all but neutrons need evaluated data)
+    "particle": "neutron",
     # Beam energy at the backstop (BEAM_ENERGY); give it to calculate the one region value
     # left out
     "beam_energy_backstop": None,
@@ -447,6 +450,9 @@ def load_input(path):
         if s["beam"] not in BEAM_NAMES:
             names = ", ".join(f'"{n}"' for n in BEAM_NAMES)
             raise InputError(f"{where}: beam must be one of {names}, got {s['beam']!r}")
+        if s["particle"] not in PARTICLES:
+            names = ", ".join(f'"{n}"' for n in PARTICLES)
+            raise InputError(f"{where}: particle must be one of {names}, got {s['particle']!r}")
         backstop = None
         if s["beam_energy_backstop"] is not None:
             backstop = _read_measure(
@@ -489,6 +495,7 @@ def load_input(path):
             "source": {
                 "regions": regions,
                 "beam": s["beam"],
+                "particle": s["particle"],
                 "beam_energy_entry": measured["beam_energy_entry"],
                 "beam_current": rate["beam_current"],
                 "yield_total": rate["yield_total"],
@@ -559,7 +566,7 @@ def run_case(name, settings, output_dir="output", input_file=None, name_width=0,
     t0 = time.time()
     s = settings["source"]
     if s["beam_current"] is None:
-        beam = f"yield {s['yield_total']:.4e} n/s"
+        beam = f"yield {s['yield_total']:.4e} {PARTICLES[s['particle']].unit}/s"
     else:
         unit = s["units"].get("current", DEFAULT_UNITS["current"])
         beam = f"{from_internal(s['beam_current'], unit):g} {unit}"
@@ -593,7 +600,7 @@ def run_case(name, settings, output_dir="output", input_file=None, name_width=0,
     # Fixed widths, so the lines of a run line up
     mean, unit = source.in_units(source.mean_neutron_energy(), "neutron_energy")
     logger.info(
-        f"{name + ':':<{name_width + 1}} {source.yield_total:.3e} n/s, mean energy "
+        f"{name + ':':<{name_width + 1}} {source.yield_total:.3e} {source.rate_unit}, mean energy "
         f"{mean:5.2f} {unit}, in {time.time() - t0:6.1f} s "
         f"-> {os.path.join(case_dir, '')}"  # Trailing separator: a directory
     )

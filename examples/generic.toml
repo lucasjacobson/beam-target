@@ -217,6 +217,20 @@ regions           = [
     { material = "Be", length = "0.5 cm", wall_radius = "4 cm", position_bins = 50, position_substeps = 20 },
 ]
 
+# The photons the same target emits instead of its neutrons (one kind of particle per case; the
+# beam is the same): mostly the 3.56 MeV line of 6Li from 9Be(p,a), Doppler shifted. "proton",
+# "deuteron", "triton", "helion", and "alpha" work the same way; all need evaluated data.
+[cases.p_Be_photons]
+beam              = "proton"
+particle          = "photon"
+beam_energy_entry = "18 MeV"
+beam_current      = "0.1 mA"
+energy_bin_width  = "0.02 MeV"
+nuclear_data      = ["../tests/data/endf/ENDF-B-VIII.1"]
+regions           = [
+    { material = "Be", length = "0.5 cm", wall_radius = "4 cm", position_bins = 50, position_substeps = 20 },
+]
+
 # A Gaussian beam instead of a uniform one: sigma 1.5 cm, so the 4 cm wall cuts off 2.9% of
 # it, which is scraped. A Gaussian beam cannot diverge.
 [cases.DT50_gaussian]

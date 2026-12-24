@@ -1,13 +1,14 @@
-"""Neutron production from ENDF-6 evaluations of light-ion reactions (TENDL, ENDF/B, FENDL, ...).
+"""Particle production from ENDF-6 evaluations of light-ion reactions (TENDL, ENDF/B, FENDL, ...).
 
 An evaluation file holds, for one beam particle (the projectile) on one target nuclide, the
 cross section of each reaction channel (MF=3) and, for each channel, the yield and
 energy-angle distribution of every particle it emits (MF=6). This module reads the parts
-that describe neutrons: every channel with a neutron product, summed ("merged") into one
-neutron production, and the non-elastic cross section (for the loss of beam particles to
-nuclear reactions).
+that describe one emitted particle (nuclear.PARTICLES: neutrons, or photons or light ions):
+every channel with that product, summed ("merged") into one production, and the non-elastic
+cross section (for the loss of beam particles to nuclear reactions). Elastic scattering of the
+beam (MT=2) is never included. What is said of neutrons below holds for light ions too.
 
-Supported neutron distributions (ENDF-102 section 6.2):
+Supported distributions (ENDF-102 section 6.2):
 
 - LAW=1, continuum energy-angle: LANG=2 (Kalbach-Mann, with the slope from the systematics,
   NA=1, or given, NA=2), LANG=3 with NA=2 (as TENDL uses it: Kalbach-Mann with the slope
@@ -17,12 +18,20 @@ Supported neutron distributions (ENDF-102 section 6.2):
   Legendre (LANG=0) or tabulated (LANG=12) center-of-mass angular distributions; the
   neutron energy follows from the kinematics, with the channel's Q value (QI in MF=3).
 - LAW=3, the same with an isotropic center-of-mass angular distribution.
+- LAW=4, the recoil of a two-body reaction (such as the 4He of 7Li(p,a)4He): opposite the
+  LAW=2 (or 3) product of the same channel in the center of mass.
 - LAW=6, N-body phase space (such as the breakup D(p,np)H): isotropic in the center of mass, with
   the energy distribution sqrt(E') (E_max - E')^(3n/2 - 4) of n particles sharing the available
-  energy. E_max is the neutron's highest energy by relativistic kinematics, with the channel's Q
+  energy. E_max is the particle's highest energy by relativistic kinematics, with the channel's Q
   value (ENDF-102 gives its nonrelativistic limit, 1.7% higher for 150 MeV p + D).
 - LAW=7, lab-frame angle-energy tables: an outgoing-energy distribution at each of a set of
   lab cosines.
+
+Photons (LAW=1, or LAW=2 for a capture to one level) can have discrete lines as well as a
+continuum (ND > 0). They come from levels, at fixed energies, so they are mixed between
+incident energies as the evaluation says (INT=1, 2 or 22), and lines are never stretched; they
+are converted to the lab exactly (see ParticleProduction._bin_photons). Photon data in the
+older form (MF=12 to 15, in a few ENDF/B files) are not read.
 
 Between tabulated incident energies, distributions are mixed linearly (INT=2) or by unit base
 (INT=22: each stretched to the outgoing-energy range at the wanted energy). Continuum (LAW=1)
@@ -45,7 +54,7 @@ import re
 import numba
 import numpy as np
 
-from .nuclear import BEAMS, atom_name, bin_two_body, cm_to_lab, nuclear_mass
+from .nuclear import BEAMS, PARTICLES, atom_name, bin_two_body, cm_to_lab, nuclear_mass
 from .parallel import in_parallel, threads_set
 
 # ENDF sub-library number (NSUB) of each beam particle's incident data
@@ -83,7 +92,10 @@ MAX_PIECES_PER_INTERVAL = 4096
 # Kalbach gives 1 for p and d and 0 for alpha, and never specified t or 3He; they are taken
 # as 1 here, like the other hydrogen and light ions (the term only matters at high energy).
 KALBACH_M = {"p": 1.0, "d": 1.0, "t": 1.0, "h": 1.0, "a": 0.0}
-KALBACH_M_NEUTRON = 0.5  # m for an emitted neutron
+# The factor m of the emitted particle (by name)
+KALBACH_M_EMITTED = {
+    "neutron": 0.5, "proton": 1.0, "deuteron": 1.0, "triton": 1.0, "helion": 1.0, "alpha": 2.0,
+}  # fmt: skip
 # Energy to break each particle into nucleons [MeV] (ENDF-102 Appendix H)
 BREAKUP_ENERGY = {(0, 1): 0.0, (1, 1): 0.0, (1, 2): 2.224566, (1, 3): 8.481798,
                   (2, 3): 7.718043, (2, 4): 28.29566}  # fmt: skip
@@ -92,6 +104,8 @@ BREAKUP_ENERGY = {(0, 1): 0.0, (1, 1): 0.0, (1, 2): 2.224566, (1, 3): 8.481798,
 # total when their parts are given
 SUMS = {4: range(50, 92), 103: range(600, 650), 104: range(650, 700), 105: range(700, 750),
         106: range(750, 800), 107: range(800, 850)}  # fmt: skip
+# Two-body channels to the ground state of the residual nucleus, which emit no photons
+GROUND_STATES = (50, 600, 650, 700, 750, 800)
 # Total production of neutrons, photons, p, d, t, 3He, and alphas (MT=201-207): sums over the
 # channels weighted by their yields, not reactions of their own
 PRODUCTION = range(201, 208)
@@ -350,7 +364,7 @@ def _integrals_over_bins_all(x, y, starts, histogram, scale, edges):
 @numba.njit(cache=True, nogil=True)
 def _bin_cm_pieces(
     out, Eb, lo, hi, prob, interval, energies, f0, lep, mu_mid, sin_mid, beta, gamma,
-    E_c, two_a, floor, half_bin, max_pieces, angle_edges, angle_step, e0, inv_width,
+    E_c, two_a, floor, half_bin, max_pieces, angle_edges, angle_step, e0, inv_width, mass,
 ):  # fmt: skip
     """Add the pieces of a CM continuum (centers Eb, bounds lo and hi [MeV], probability prob
     in each CM angle cell, already times the weight) into out (lab angle, lab energy), as
@@ -358,7 +372,8 @@ def _bin_cm_pieces(
     the lab angle of its neutrons needs (see _cm_energy_step; two_a, floor, and half_bin are
     its 2 a, floor, and half an energy bin), each with its share of the piece (by the
     density at its middle: linear in the tabulated interval for lep 2). angle_edges [rad]
-    are the lab angle bin edges; angle_step [rad] their width if even (else 0).
+    are the lab angle bin edges; angle_step [rad] their width if even (else 0). mass is the
+    emitted particle's [MeV].
 
     Compiled, and without the GIL, so that several beam energies can run at once in threads.
     """
@@ -367,8 +382,8 @@ def _bin_cm_pieces(
         eps = Eb[i]
         a, b = lo[i], hi[i]
         width = b - a
-        p = np.sqrt(eps * (eps + 2 * M_NEUTRON))
-        total = eps + M_NEUTRON
+        p = np.sqrt(eps * (eps + 2 * mass))
+        total = eps + mass
         if lep == 2:
             m = interval[i]
             slope = (f0[m + 1] - f0[m]) / (energies[m + 1] - energies[m])
@@ -378,7 +393,7 @@ def _bin_cm_pieces(
             if weight == 0.0:
                 continue
             mu, sin = mu_mid[c], sin_mid[c]
-            E_lab = gamma * (total + beta * p * mu) - M_NEUTRON
+            E_lab = gamma * (total + beta * p * mu) - mass
             n = 1
             if E_c > 0:
                 step = max(two_a * max(E_lab, half_bin) * np.sqrt(max(eps, 0.0) / E_c), floor)
@@ -388,13 +403,13 @@ def _bin_cm_pieces(
                     e_k, E_k, share = eps, E_lab, 1.0
                 else:
                     e_k = a + width * (k + 0.5) / n
-                    p_k = np.sqrt(e_k * (e_k + 2 * M_NEUTRON))
-                    E_k = gamma * (e_k + M_NEUTRON + beta * p_k * mu) - M_NEUTRON
+                    p_k = np.sqrt(e_k * (e_k + 2 * mass))
+                    E_k = gamma * (e_k + mass + beta * p_k * mu) - mass
                     share = 1.0 / n
                     if lep == 2 and middle > 0:
                         share = (f0[m] + slope * (e_k - energies[m])) / middle / n
-                p_k = np.sqrt(e_k * (e_k + 2 * M_NEUTRON))
-                angle = np.arctan2(p_k * sin, gamma * (p_k * mu + beta * (e_k + M_NEUTRON)))
+                p_k = np.sqrt(e_k * (e_k + 2 * mass))
+                angle = np.arctan2(p_k * sin, gamma * (p_k * mu + beta * (e_k + mass)))
                 if angle_step > 0:
                     j = min(int(angle / angle_step), n_angles - 1)
                 else:
@@ -404,20 +419,44 @@ def _bin_cm_pieces(
                 out[j, kk] += weight * share
 
 
+@numba.njit(cache=True, nogil=True)
+def _bin_photon_lines(out, energies, prob, low, high, rows, width):
+    """Add photon lines (energies [MeV], probability prob in each angle cell) into out (lab
+    angle, lab energy bins of width [MeV] from 0). In cell c, which lies in lab angle bin
+    rows[c], a line is spread evenly between low[c] and high[c] times its energy (the Doppler
+    shift is linear in the CM cosine)."""
+    last = out.shape[1] - 1
+    for i in range(len(energies)):
+        for c in range(len(rows)):
+            # A line on a bin edge (to rounding) goes in the bin above
+            a = energies[i] * low[c] / width + 1e-9
+            b = energies[i] * high[c] / width + 1e-9
+            k0, k1 = int(a), int(b)
+            if k0 == k1:
+                out[rows[c], min(k0, last)] += prob[i, c]
+                continue
+            for k in range(k0, k1 + 1):
+                share = (min(b, k + 1.0) - max(a, float(k))) / (b - a)
+                out[rows[c], min(k, last)] += prob[i, c] * share
+
+
 class _Continuum:
     """LAW=1 at one incident energy: outgoing energies [MeV], f0 [1/MeV] and the angular
-    parameters (Kalbach r and maybe a, or Legendre coefficients)."""
+    parameters (Kalbach r and maybe a, or Legendre coefficients). For photons, lines holds the
+    discrete ones, as a _Continuum whose f0 are probabilities (None: no lines)."""
 
-    def __init__(self, energies, f0, lep, kind, params):
+    def __init__(self, energies, f0, lep, kind, params, lines=None):
         self.energies = energies
         self.f0 = f0
         self.lep = lep
         self.kind = kind  # "kalbach", "legendre" or "isotropic"
         self.params = params
+        self.lines = lines
 
     @property
     def top(self):
-        return self.energies[-1]
+        """Highest energy of the continuum, which unit base stretches (0 for lines alone)."""
+        return self.energies[-1] if len(self.energies) else 0.0
 
 
 class _TwoBody:
@@ -446,6 +485,18 @@ class _TwoBody:
         t = x - mu[i]
         slope = (p[i + 1] - p[i]) / np.where(mu[i + 1] > mu[i], mu[i + 1] - mu[i], 1)
         return (cum[i] + p[i] * t + 0.5 * slope * t**2) / cum[-1]
+
+
+class _Recoil:
+    """LAW=4 at one incident energy: the other product of a two-body reaction, given by its
+    partner's _TwoBody. The two leave back to back in the CM."""
+
+    def __init__(self, partner):
+        self.partner = partner
+
+    def cumulative(self, x):
+        """Probability of a CM cosine between -1 and x (see _TwoBody.cumulative)."""
+        return 1 - self.partner.cumulative(-np.asarray(x, dtype=float))
 
 
 class _LabTable:
@@ -507,8 +558,10 @@ class _LabTable:
 
 
 class _Channel:
-    """One reaction channel's neutron production: cross section [b] and neutron yield vs
-    incident energy [eV], and the distributions at the tabulated incident energies [MeV]."""
+    """One reaction channel's particle production: cross section [b] and particle yield vs
+    incident energy [eV], and the distributions at the tabulated incident energies [MeV].
+    unit_base says how they are mixed between those: True or False for all of them, or the
+    interpolation code (1, 2 or 22) of each interval."""
 
     def __init__(self, mt, law, xs, yield_, frame, incident, distributions, unit_base, q=0.0):
         self.mt = mt
@@ -522,7 +575,7 @@ class _Channel:
         self.q = q  # QI [MeV], for two-body channels
 
     def production(self, E):
-        """Neutron production cross section [b] at incident energy E [MeV]."""
+        """Production cross section [b] at incident energy E [MeV]."""
         return float(self.xs(E * 1e6)[0] * self.yield_(E * 1e6)[0])
 
     def mixture(self, E):
@@ -538,7 +591,12 @@ class _Channel:
         k = np.searchsorted(inc, E, side="right") - 1
         w = (E - inc[k]) / (inc[k + 1] - inc[k])
         lo, hi = self.distributions[k], self.distributions[k + 1]
-        if not self.unit_base or self.law == 2:
+        unit_base = self.unit_base
+        if not isinstance(unit_base, bool):  # A code for each interval
+            if unit_base[k] == 1:  # Histogram: the lower one holds up to the next
+                return [(1.0, lo, 1.0)]
+            unit_base = unit_base[k] == 22
+        if not unit_base or self.law == 2:
             return [(1 - w, lo, 1.0), (w, hi, 1.0)]
         top = (1 - w) * lo.top + w * hi.top
         return [(1 - w, lo, top / lo.top if lo.top > 0 else 1.0),
@@ -546,12 +604,12 @@ class _Channel:
 
 
 class _PhaseSpaceChannel(_Channel):
-    """A LAW=6 channel: a neutron and n - 1 other bodies sharing the available energy by phase
-    space, isotropic in the center of mass, with CM neutron energies E' distributed as
+    """A LAW=6 channel: the particle and n - 1 other bodies sharing the available energy by phase
+    space, isotropic in the center of mass, with its CM energies E' distributed as
     sqrt(E') (E_max - E')^(3n/2 - 4) up to E_max (ENDF-102, LAW=6). The shape is the same
     at every beam energy, so one distribution, tabulated on [0, 1], is stretched to E_max."""
 
-    def __init__(self, mt, xs, yield_, bodies, masses, q):
+    def __init__(self, mt, xs, yield_, bodies, masses, mass, q):
         # Points even in t with x = sin^2 t: close together at both ends, where the
         # distribution can rise as a square root
         x = np.sin(np.linspace(0, np.pi / 2, PHASE_SPACE_POINTS)) ** 2
@@ -560,33 +618,37 @@ class _PhaseSpaceChannel(_Channel):
         shape = _Continuum(x, f, 2, "isotropic", np.empty((len(x), 0)))
         super().__init__(mt, 6, xs, yield_, "cm", np.array([0.0]), [shape], True, q=q)
         self.masses = masses  # Beam and target [MeV]
+        self.mass = mass  # The particle [MeV]
 
     def top(self, E):
-        """The neutron's highest CM energy [MeV] at beam energy E [MeV]: when the other bodies
+        """The particle's highest CM energy [MeV] at beam energy E [MeV]: when the other bodies
         recoil together, with the mass left by the Q value."""
         m1, m2 = self.masses
-        rest = m1 + m2 - M_NEUTRON - self.q
+        rest = m1 + m2 - self.mass - self.q
         s = (m1 + m2) ** 2 + 2 * m2 * E
-        top = (s + M_NEUTRON**2 - rest**2) / (2 * np.sqrt(s)) - M_NEUTRON
+        top = (s + self.mass**2 - rest**2) / (2 * np.sqrt(s)) - self.mass
         return max(top, PHASE_SPACE_MIN_TOP)
 
     def mixture(self, E):
         return [(1.0, self.distributions[0], self.top(E))]
 
 
-class NeutronProduction:
-    """The neutron production of one beam particle on one target nuclide, from an ENDF-6
-    evaluation, with every neutron-producing channel merged.
+class ParticleProduction:
+    """The production of one emitted particle (a name of nuclear.PARTICLES) by one beam particle
+    on one target nuclide, from an ENDF-6 evaluation, with every channel that gives it merged.
 
-    Attributes: beam (BEAMS key), target (Z, A), awr (target mass / neutron mass), awi
+    Attributes: particle (nuclear.Particle), beam (BEAMS key), target (Z, A), awr (target mass / neutron mass), awi
     (projectile mass / neutron mass), emax [MeV] (top of the evaluation), channels (list of
     _Channel), nonelastic (Tabulated [b] vs incident energy [eV]), channel_sum (the same,
     summed over the explicit channels; less than nonelastic if channels are missing),
-    elastic_only (whether the file gives elastic scattering and no reactions), path.
+    elastic_only (whether the file gives elastic scattering and no reactions), other_photons
+    (whether it has photon data in MF=12 or 13, which are not read), path.
     """
 
-    def __init__(self, path):
+    def __init__(self, path, particle="neutron"):
         self.path = str(path)
+        self.particle = PARTICLES[particle]
+        self.mass = self.particle.mass  # MeV
         sections = _sections(path)
         if (1, 451) not in sections:
             raise ValueError(f"{path}: not an ENDF-6 file (no MF=1, MT=451 header)")
@@ -615,12 +677,19 @@ class NeutronProduction:
             if mt == 2 or (mt == 4 and has_levels):  # Elastic; or a sum of the level channels
                 continue
             self.channels.extend(self._read_channels(mt, sections[(6, mt)], mf3))
+        # A sum (such as MT=103) whose parts give the particle too would count it twice
+        giving = {c.mt for c in self.channels}
+        self.channels = [
+            c for c in self.channels if not (c.mt in SUMS and giving & set(SUMS[c.mt]))
+        ]
+        self.other_photons = any(mf in (12, 13) for mf, _ in sections)
 
-        parts = [
-            xs
+        self.parts = {
+            mt: xs
             for mt, (_, _, xs) in mf3.items()
             if mt not in (1, 2, 3) and mt not in redundant and mt not in PRODUCTION
-        ]
+        }
+        parts = list(self.parts.values())
         self.elastic_only = not parts and 3 not in mf3
         grid = np.unique(np.concatenate([p.x for p in parts])) if parts else np.array([0.0, 1.0])
         total = sum((p(grid) for p in parts), np.zeros(len(grid)))
@@ -628,21 +697,27 @@ class NeutronProduction:
         self.nonelastic = mf3[3][2] if 3 in mf3 else self.channel_sum
 
     def _read_channels(self, mt, lines, mf3):
-        """Return a _Channel for each neutron product of an MF=6 section (none, one, or
-        several: an evaluation can list the neutrons more than once, each over its own range
+        """Return a _Channel for each product of an MF=6 section that is the particle (none,
+        one, or several: an evaluation can list the neutrons more than once, each over its own range
         of incident energies, as FENDL-3.2c p + 7Li does below and above 10 MeV)."""
         r = _Records(lines)
         head = r.cont()
         lct, nk = int(head[3]), int(head[4])
         channels = []
+        # The section's two-body product, for a LAW=4 recoil: its law, and where its data start
+        partner_law, two_body_at = None, None
         for _ in range(nk):
             c, yield_ = r.tab1()
             zap, law = int(c[0]), int(c[3])
-            if zap != 1:
+            if law in (2, 3):
+                partner_law, two_body_at = law, r.i
+            if zap != self.particle.zap:
                 self._skip_law(r, law, mt)
                 continue
             if mt not in mf3:
-                raise ValueError(f"{self.path}: MT={mt} has neutrons but no cross section")
+                raise ValueError(
+                    f"{self.path}: MT={mt} has {self.particle.plural} but no cross section"
+                )
             _, qi, xs = mf3[mt]
             frame = "lab" if lct == 1 else "cm"
             if law == 1:
@@ -650,26 +725,45 @@ class NeutronProduction:
             elif law == 2:
                 incident, dists, unit_base = self._read_law2(r, mt)
                 frame = "cm"  # LAW=2 is always in the center-of-mass frame
+            elif law == 4 and two_body_at is not None:  # No data of its own
+                incident, dists, unit_base = self._read_partner(r, mt, partner_law, two_body_at)
+                dists = [_Recoil(d) for d in dists]
+                law, frame = 2, "cm"  # From here on, a two-body product like any other
             elif law == 3:  # Two-body and isotropic (no data): LAW=2 with no Legendre terms
-                incident, dists, unit_base = np.array([0.0]), [_TwoBody(0, [])], False
+                incident, dists, unit_base = self._isotropic()
                 law, frame = 2, "cm"
             elif law == 6:
                 bodies = int(r.cont()[5])
                 if bodies not in (3, 4, 5):
                     raise NotImplementedError(f"{self.path}: MT={mt} LAW=6 has {bodies} bodies")
                 masses = (BEAMS[self.beam].mass, nuclear_mass(*self.target))
-                channels.append(_PhaseSpaceChannel(mt, xs, yield_, bodies, masses, qi))
+                channels.append(_PhaseSpaceChannel(mt, xs, yield_, bodies, masses, self.mass, qi))
                 continue
             elif law == 7:
                 incident, dists, unit_base = self._read_law7(r, mt)
                 frame = "lab"
             else:
                 raise NotImplementedError(
-                    f"{self.path}: MT={mt} neutrons use LAW={law}; only LAW=1, 2, 3, 6 "
-                    "and 7 are supported"
+                    f"{self.path}: MT={mt} {self.particle.plural} use LAW={law}; only LAW=1, 2, "
+                    "3, 4 (with its two-body partner), 6 and 7 are supported"
                 )
             channels.append(_Channel(mt, law, xs, yield_, frame, incident, dists, unit_base, q=qi))
         return channels
+
+    @staticmethod
+    def _isotropic():
+        """The data of LAW=3, in the form _read_law2 returns: LAW=2 with no Legendre terms."""
+        return np.array([0.0]), [_TwoBody(0, [])], False
+
+    def _read_partner(self, r, mt, law, at):
+        """The data of a section's two-body product (LAW=2 or 3), which start at record at;
+        the reader stays where it is."""
+        if law == 3:
+            return self._isotropic()
+        here, r.i = r.i, at
+        data = self._read_law2(r, mt)
+        r.i = here
+        return data
 
     def _incident_interpolation(self, codes, mt):
         if set(codes) <= {2}:
@@ -682,12 +776,19 @@ class NeutronProduction:
         )
 
     def _read_law1(self, r, mt):
-        c, _, codes = r.tab2()
+        c, breaks, codes = r.tab2()
         lang, lep, ne = int(c[2]), int(c[3]), int(c[5])
-        # Always by unit base, even where the evaluation says INT=2, as MCNP does (see the
-        # module docstring)
-        self._incident_interpolation(codes, mt)
-        unit_base = True
+        photon = self.particle.name == "photon"
+        if photon and set(codes) <= {1, 2, 22}:
+            # As the evaluation says: the code of each interval (interval k ends at the
+            # 1-based point k + 2)
+            region = np.searchsorted(breaks, np.arange(ne - 1) + 2).clip(0, len(codes) - 1)
+            unit_base = np.array(codes)[region]
+        else:
+            # Always by unit base, even where the evaluation says INT=2, as MCNP does (see the
+            # module docstring)
+            self._incident_interpolation(codes, mt)
+            unit_base = True
         if lep not in (1, 2):
             raise NotImplementedError(f"{self.path}: MT={mt} uses LEP={lep}")
         incident, dists = [], []
@@ -695,17 +796,28 @@ class NeutronProduction:
             cc = r.cont()
             E, nd, na, nw, nep = cc[1], int(cc[2]), int(cc[3]), int(cc[4]), int(cc[5])
             values = np.array(r.values(nw)).reshape(nep, na + 2)
-            if nd:
+            if nd and not photon:
                 raise NotImplementedError(
                     f"{self.path}: MT={mt} has discrete outgoing energies (ND={nd})"
                 )
-            if na and lang not in (1, 2, 3):
+            if na and lang not in ((1,) if photon else (1, 2, 3)):
                 raise NotImplementedError(f"{self.path}: MT={mt} uses LANG={lang}")
             if lang == 3 and na != 2:
                 raise NotImplementedError(f"{self.path}: MT={mt} uses LANG=3 with NA={na}")
             kind = "isotropic" if na == 0 else {1: "legendre", 2: "kalbach", 3: "kalbach"}[lang]
+            lines = None
+            if nd:  # Discrete photons come first, with probabilities instead of densities
+                if np.any(values[:nd, 0] < 0):
+                    raise NotImplementedError(
+                        f"{self.path}: MT={mt} has primary photons (negative energies)"
+                    )
+                first, values = values[:nd], values[nd:]
+                lines = _Continuum(first[:, 0] / 1e6, first[:, 1], lep, kind, first[:, 2:])
+            # Per eV to per MeV: f0, and the Legendre coefficients of photons, which are
+            # used as densities too (see _bin_photons)
+            params = values[:, 2:] * 1e6 if photon else values[:, 2:]
             dists.append(
-                _Continuum(values[:, 0] / 1e6, values[:, 1] * 1e6, lep, kind, values[:, 2:])
+                _Continuum(values[:, 0] / 1e6, values[:, 1] * 1e6, lep, kind, params, lines)
             )
             incident.append(E / 1e6)
         return np.array(incident), dists, unit_base
@@ -748,7 +860,7 @@ class NeutronProduction:
 
     @staticmethod
     def _skip_law(r, law, mt):
-        """Step over the law-dependent data of a product that is not a neutron."""
+        """Step over the law-dependent data of a product that is not wanted."""
         if law in (0, 3, 4) or law < 0:
             return
         if law in (1, 2, 5):
@@ -770,8 +882,8 @@ class NeutronProduction:
     # --- Cross sections --------------------------------------------------------------------
 
     def production_cross_section(self, E):
-        """Neutron production cross section [b] (neutrons per reaction times cross section,
-        summed over the channels) at incident energy E [MeV]."""
+        """Production cross section [b] (particles per reaction times cross section, summed over
+        the channels) at incident energy E [MeV]."""
         return sum(ch.production(E) for ch in self.channels)
 
     def nonelastic_cross_section(self, E):
@@ -785,6 +897,22 @@ class NeutronProduction:
         if total <= 0 or self.nonelastic is self.channel_sum:
             return 0.0
         return max(0.0, 1 - self.channel_sum(E * 1e6)[0] / total)
+
+    def silent_fraction(self, E):
+        """Fraction of the non-elastic cross section at E [MeV] in explicit channels that give
+        none of the particle, not counting those to the ground state of the residual nucleus
+        (GROUND_STATES). For photons, an estimate of how much the evaluation leaves out: a
+        channel that leaves an excited nucleus emits some, unless the nucleus breaks up."""
+        total = self.nonelastic(E * 1e6)[0]
+        if total <= 0:
+            return 0.0
+        giving = {c.mt for c in self.channels}
+        giving |= {mt for s, parts in SUMS.items() if s in giving for mt in parts}
+        return sum(
+            float(xs(E * 1e6)[0])
+            for mt, xs in self.parts.items()
+            if mt not in giving and mt not in GROUND_STATES
+        ) / float(total)
 
     def missing_share(self, E_max=None):
         """Share of the non-elastic cross section not covered by the explicit channels,
@@ -802,22 +930,24 @@ class NeutronProduction:
         return float(np.sum(0.5 * (gap[1:] + gap[:-1]) * dx) / whole) if whole > 0 else 0.0
 
     def kalbach_slope(self, E_a, E_b):
-        """The Kalbach-Mann slope a for neutrons emitted with CM energy E_b [MeV] (array)
+        """The Kalbach-Mann slope a for particles emitted with CM energy E_b [MeV] (array)
         by the beam at lab energy E_a [MeV] (ENDF-102 section 6.2.3.2)."""
         beam = BEAMS[self.beam]
         Z_a, A_a = beam.Z, beam.A
         Z_t, A_t = self.target
         Z_c, A_c = Z_t + Z_a, A_t + A_a
         eps_a = E_a * self.awr / (self.awr + self.awi)
-        awr_B = self.awr + self.awi - 1.0
-        eps_b = np.asarray(E_b) * (awr_B + 1.0) / awr_B
+        b = self.particle
+        awr_b = self.mass / M_NEUTRON
+        awr_B = self.awr + self.awi - awr_b
+        eps_b = np.asarray(E_b) * (awr_B + awr_b) / awr_B
         S_a = separation_energy(Z_c, A_c, Z_t, A_t, (Z_a, A_a))
-        S_b = separation_energy(Z_c, A_c, Z_c, A_c - 1, (0, 1))
+        S_b = separation_energy(Z_c, A_c, Z_c - b.Z, A_c - b.A, (b.Z, b.A))
         e_a = eps_a + S_a
         e_b = eps_b + S_b
         x1 = min(e_a, 130.0) * e_b / e_a
         x3 = min(e_a, 41.0) * e_b / e_a
-        M, m = KALBACH_M[self.beam], KALBACH_M_NEUTRON
+        M, m = KALBACH_M[self.beam], KALBACH_M_EMITTED[b.name]
         return 0.04 * x1 + 1.8e-6 * x1**3 + 6.7e-7 * M * m * x3**4
 
     # --- Lab-frame spectra -----------------------------------------------------------------
@@ -991,10 +1121,10 @@ class NeutronProduction:
                         F[use] += mix[use, None] * channel.distributions[d].cumulative(x[use])
                 return F * sig[index, None]
 
-            m4 = m1 + m2 - M_NEUTRON - channel.q  # Residual, in its level
+            m4 = m1 + m2 - self.mass - channel.q  # Residual, in its level
             lines, s = bin_two_body(
                 E, np.where(sig > 0, weights, 0.0), rows, num_rows, angle_edges, energy_edges,
-                (m1, m2, M_NEUTRON, m4), cumulative,
+                (m1, m2, self.mass, m4), cumulative,
             )  # fmt: skip
             out += lines
             sigma += s
@@ -1029,6 +1159,8 @@ class NeutronProduction:
         the outgoing-energy density) and the piece's angular probability. The other cells,
         most of them, are binned from the piece as it is.
         """
+        if self.particle.name == "photon":
+            return self._bin_photons(dist, scale, w, frame, beta, gamma, len(mu_mid), grid)
         energies, f0 = dist.energies * scale, dist.f0 / scale
         Eb, p, index, lo, hi = _energy_points(energies, f0, dist.lep, max_step, bounds=True)
         if len(Eb) == 0:
@@ -1044,7 +1176,7 @@ class NeutronProduction:
         angle_edges, energy_edges, width, shape = grid
         steps = np.diff(angle_edges)
         even = np.allclose(steps, steps[0], rtol=1e-12, atol=0)
-        E_c = 0.5 * M_NEUTRON * beta**2  # Kinetic energy of a neutron moving with the CM
+        E_c = 0.5 * self.mass * beta**2  # Kinetic energy of the particle moving with the CM
         a = CONTINUUM_ANGLE_SHIFT * np.radians(np.min(steps))
         out = np.zeros(shape)
         _bin_cm_pieces(
@@ -1053,8 +1185,74 @@ class NeutronProduction:
             mu_mid, sin_mid, float(beta), float(gamma), E_c, 2 * a, (a / 2) ** 2 * E_c,
             width / 2, MAX_PIECES_PER_INTERVAL, np.radians(angle_edges),
             float(np.radians(steps[0])) if even else 0.0, float(energy_edges[0]), 1.0 / width,
+            self.mass,
         )  # fmt: skip
         return out
+
+    @staticmethod
+    def _bin_photons(dist, scale, w, frame, beta, gamma, num_cells, grid):
+        """Bin a LAW=1 photon distribution (weight w [b]) into the lab bins, exactly but for the
+        width of the angle cells.
+
+        A photon's lab angle depends only on its CM angle, not on its energy, so angle cells
+        even in the CM (as for neutrons) would leave the same uneven number of cells in the lab
+        angle bins at every energy: a stripe. The cells are therefore cut in the lab, a whole
+        number (about num_cells in all) in each output angle bin, and converted to CM cosines.
+        In each, the continuum, with its energies multiplied by the Doppler factor
+        gamma (1 + beta mu) at the middle of the cell, is integrated exactly over the energy
+        bins, and the lines are spread over the range of that factor (see _bin_photon_lines).
+        """
+        angle_edges, energy_edges, width, shape = grid
+        if frame == "lab":
+            beta, gamma = 0.0, 1.0
+        per_bin = int(np.ceil(num_cells / shape[0]))
+        position = np.arange(shape[0] * per_bin + 1) / per_bin
+        lab = np.cos(np.radians(np.interp(position, np.arange(shape[0] + 1), angle_edges)))
+        mu = (lab - beta) / (1 - beta * lab)  # CM cosines of the cell edges, decreasing
+        mu[0], mu[-1] = 1.0, -1.0
+        rows = np.repeat(np.arange(shape[0]), per_bin)
+
+        def in_cells(part):
+            """The part of f0 in each angle cell, at each of its energies: the integral over the
+            cell of sum_l (2l+1)/2 f_l P_l(mu)."""
+            coeffs = np.column_stack((part.f0, part.params))
+            cells = np.zeros((len(coeffs), len(rows)))
+            for order in range(coeffs.shape[1]):
+                c = np.zeros(order + 1)
+                c[order] = (2 * order + 1) / 2
+                F = np.polynomial.legendre.legval(mu, np.polynomial.legendre.legint(c))
+                cells += coeffs[:, order : order + 1] * (F[None, :-1] - F[None, 1:])
+            if np.any(cells < 0):  # An imperfect Legendre fit: keep each energy's total
+                cells = np.clip(cells, 0, None)
+                kept = cells.sum(axis=1)
+                cells *= np.where(kept > 0, part.f0 / np.where(kept > 0, kept, 1), 0)[:, None]
+            return cells
+
+        out = np.zeros(shape)
+        total = 0.0
+        if len(dist.energies) > 1:
+            cells = in_cells(dist)
+            n = len(dist.energies)
+            doppler = gamma * (1 + beta * (mu[:-1] + mu[1:]) / 2) * scale
+            spectra = _integrals_over_bins_all(
+                (doppler[:, None] * dist.energies[None, :]).ravel(),
+                (cells.T / doppler[:, None]).ravel(),
+                np.arange(len(rows) + 1, dtype=np.int64) * n,
+                np.full(len(rows), dist.lep == 1),
+                1.0,
+                energy_edges,
+            )
+            # Differences of running sums leave rounding errors (either sign) in empty bins
+            np.add.at(out, rows, np.clip(spectra, 0, None))
+            f0, step = dist.f0, np.diff(dist.energies)
+            total += np.sum((f0[:-1] if dist.lep == 1 else (f0[:-1] + f0[1:]) / 2) * step)
+        if dist.lines is not None:
+            shift = gamma * (1 + beta * mu)
+            _bin_photon_lines(
+                out, dist.lines.energies, in_cells(dist.lines), shift[1:], shift[:-1], rows, width
+            )
+            total += np.sum(dist.lines.f0)
+        return out * (w / total) if total > 0 else out
 
     def _bin_lab_table(self, dist, scale, w, grid, cache=None):
         """Bin a LAW=7 distribution (weight w [b]) into the lab bins. Between tabulated
@@ -1117,7 +1315,7 @@ class NeutronProduction:
         return F[:, :-1] - F[:, 1:]
 
     def max_lab_energy(self, E):
-        """Highest lab neutron energy [MeV] at beam energy E [MeV]."""
+        """Highest lab energy of the particles [MeV] at beam energy E [MeV]."""
         top = 0.0
         beta, gamma = self._boost(E)
         m1, m2 = BEAMS[self.beam].mass, nuclear_mass(*self.target)
@@ -1125,24 +1323,26 @@ class NeutronProduction:
             if channel.production(E) <= 0:
                 continue
             if channel.law == 2:
-                T3, _ = cm_to_lab(E, [1.0], m1, m2, M_NEUTRON, m1 + m2 - M_NEUTRON - channel.q)
+                T3, _ = cm_to_lab(E, [1.0], m1, m2, self.mass, m1 + m2 - self.mass - channel.q)
                 if not np.isnan(T3[0]):
                     top = max(top, T3[0])
                 continue
             for _, dist, scale in channel.mixture(E):
                 Eb = dist.top * scale
+                if getattr(dist, "lines", None) is not None:
+                    Eb = max(Eb, dist.lines.energies.max())
                 if channel.frame == "lab":
                     top = max(top, Eb)
                 else:
-                    pb = np.sqrt(Eb * (Eb + 2 * M_NEUTRON))
-                    top = max(top, gamma * (Eb + M_NEUTRON + beta * pb) - M_NEUTRON)
+                    pb = np.sqrt(Eb * (Eb + 2 * self.mass))
+                    top = max(top, gamma * (Eb + self.mass + beta * pb) - self.mass)
         return top
 
     @property
     def label(self):
-        """Such as "9Be(p,xn)"."""
+        """Such as "9Be(p,xn)", or "9Be(p,xg)" for photons."""
         name = "H" if self.target == (1, 1) else atom_name(*self.target)
-        return f"{name}({self.beam},xn)"
+        return f"{name}({self.beam},x{self.particle.symbol})"
 
 
 # File names of the libraries, parsed into (beam, symbol, A, rank): TENDL
@@ -1229,32 +1429,33 @@ def describe_evaluation(path):
 
 
 @functools.lru_cache(maxsize=32)
-def _load(path, mtime):
-    return NeutronProduction(path)
+def _load(path, mtime, particle):
+    return ParticleProduction(path, particle)
 
 
-def load_evaluation(path):
-    """Read an evaluation (cached while the file is unchanged)."""
-    return _load(str(path), os.path.getmtime(path))
+def load_evaluation(path, particle="neutron"):
+    """Read an evaluation's production of a particle (cached while the file is unchanged)."""
+    return _load(str(path), os.path.getmtime(path), particle)
 
 
 class EndfReaction:
-    """The neutron production of a beam on one target isotope from an evaluated file, as a
-    reaction of BeamTarget (alongside the DROSG two-body reactions of nuclear.REACTIONS).
+    """The production of a particle (by default neutrons; see nuclear.PARTICLES) by a beam on
+    one target isotope from an evaluated file, as a reaction of BeamTarget (alongside the DROSG
+    two-body reactions of nuclear.REACTIONS).
 
     Attributes: key (such as "p9Be_xn"), label (such as "9Be(p,xn)"), beam, target (Z, A),
     path, library (the nuclear_data entry it was found in), evaluation (see
-    describe_evaluation) and production (NeutronProduction).
+    describe_evaluation) and production (ParticleProduction).
     """
 
-    def __init__(self, path, library=""):
+    def __init__(self, path, library="", particle="neutron"):
         self.path = str(path)
         self.library = str(library)
-        self.production = load_evaluation(self.path)
+        self.production = load_evaluation(self.path, particle)
         self.beam = self.production.beam
         self.target = self.production.target
         name = "H" if self.target == (1, 1) else atom_name(*self.target)
-        self.key = f"{self.beam}{name}_xn"
+        self.key = f"{self.beam}{name}_x{self.production.particle.symbol}"
         self.label = self.production.label
         self.evaluation = describe_evaluation(self.path)
 
