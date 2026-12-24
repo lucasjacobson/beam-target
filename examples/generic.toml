@@ -251,6 +251,22 @@ regions            = [{ use = "chamber", divergence = "0 mrad" }]
 [cases.DT50_srim]
 stopping_power = "srim"
 
+# Straggling: the beam's energy and direction spread as it slows down, here by up to 3.5 keV
+# and 6 degrees (1 sigma, in each plane), with its divergence added to the directions. The yields
+# hardly change; the spectra in each direction get smoother.
+[cases.DT50_straggling]
+straggling = true
+
+# Isotope production: the rate at which each nuclide is made in the target, here 7Be in lithium
+# (summary.toml lists them). With the built-in data only the neutron-producing reactions count,
+# and warnings say so; give an evaluated library (nuclear_data) for the rest.
+[cases.p_Li_isotopes]
+beam              = "proton"
+beam_energy_entry = "2.5 MeV"
+beam_current      = "1 mA"
+regions           = ["Li_film"]
+isotopes          = true
+
 # A denser target: the beam stops about 85 cm in, so no beam power reaches the backstop
 [cases.DT50_beam_stops]
 regions = [{ use = "chamber", pressure = "70 torr" }]

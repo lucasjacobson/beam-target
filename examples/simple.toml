@@ -39,5 +39,7 @@ beam_radius_entry   = "0.2 cm"  # beam radius at entry
 angle_bin_width     = "3 deg"  # output
 energy_bin_width    = "0.01 MeV"  # output
 stopping_power      = "icru49"  # "icru49" (ICRU Report 49, open data) or "srim" (SRIM-2012.01)
+straggling          = false   # true: spread the beam's energy and direction as it slows down
+isotopes            = false   # true: calculate the rate at which each isotope is made in the target
 beam_direction      = "-z"    # beam direction in MCNP and OpenMC: -x, +x, -y, +y, -z, or +z
 backstop_position   = ["0 cm", "0 cm", "0 cm"]  # where the beam reaches the backstop

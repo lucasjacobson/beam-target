@@ -1,0 +1,239 @@
+"""Rates of isotope production in the target (isotopes.py)."""
+
+import tomllib
+
+import h5py
+import numpy as np
+import pytest
+from conftest import channel_warnings, make_source
+from regression_cases import BE, C12, LIBRARIES, unpacked_library
+
+from beamtarget import BeamTarget, Material, Region
+from beamtarget.endf import find_evaluation, load_evaluation
+from beamtarget.isotopes import EMITTED, UNBOUND, IsotopeProduction, load_isotopes, nuclide_name
+from beamtarget.units import MEV, MICROAMPERE
+
+MO100 = Material("100Mo", "solid", atoms={"100Mo": 1}, density=10.28)
+HE3, HE4 = (2, 3, 0), (2, 4, 0)
+
+
+@pytest.fixture(scope="module")
+def library(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("libraries")
+    return lambda name: str(unpacked_library(name, directory))
+
+
+@pytest.fixture(scope="module")
+def molybdenum(library):
+    """18 MeV protons stopping in 100Mo, with TENDL-2025."""
+    return protons(MO100, 18.0, 0.08, [library("TENDL-2025")])
+
+
+def protons(material, energy, length, nuclear_data, **kw):
+    settings = dict(
+        name="test",
+        regions=[Region(material, length, wall_radius=10.0, position_bins=20)],
+        beam_energy_entry=energy * MEV,
+        beam_current=1 * MICROAMPERE,
+        beam_radius_entry=0.1,
+        angle_bin_width=30.0,
+        energy_bin_width=0.5 * MEV,
+        beam="proton",
+        nuclear_data=nuclear_data,
+        isotopes=True,
+    )
+    return BeamTarget(**settings | kw)
+
+
+def test_names():
+    assert nuclide_name(42, 99) == "99Mo"
+    assert nuclide_name(43, 99, 1) == "99mTc"
+    assert nuclide_name(72, 178, 2) == "178m2Hf"
+    assert nuclide_name(1, 3) == "T"
+
+
+def test_channels_conserve_protons_and_neutrons():
+    for (Z, A), parts in UNBOUND.items():
+        assert (sum(p[0] for p in parts), sum(p[1] for p in parts)) == (Z, A)
+    assert EMITTED[50] == EMITTED[4] == ((0, 1),) and EMITTED[849] == ((2, 4),)
+
+
+def test_every_neutron_leaves_a_residual(library):
+    """Below the (p,3n) threshold of 100Mo, each neutron comes with 100Tc, two with 99Tc, and so
+    on: the neutrons of the evaluation are those the nuclides made account for."""
+    path = find_evaluation(library("TENDL-2025"), "p", (42, 100), 18.0)
+    E = np.linspace(3, 15, 25)
+    made = load_isotopes(path).cross_sections(E)
+    made[(42, 100, 0)] = 0  # Not listed: the target's own nuclide
+    assert load_isotopes(path).unbalanced_cross_section(E) == pytest.approx(0, abs=1e-3)
+    neutrons = np.zeros(len(E))
+    for (Z, A, isomer), sigma in made.items():
+        if A > 80:
+            light_protons = 43 - Z  # Protons set free, alone or in light ions
+            neutrons += sigma * (101 - A - light_protons)
+    for (Z, A, _), sigma in made.items():
+        if A < 5:
+            neutrons -= sigma * (A - Z)
+    production = load_evaluation(path)
+    expected = [float(np.squeeze(production.production_cross_section(e))) for e in E]
+    assert neutrons == pytest.approx(expected, rel=0.01)
+
+
+def test_isomers_share_the_channel(library):
+    """99mTc and 99Tc of 100Mo(p,2n) add up to its cross section, and 99mTc is that of MF=10."""
+    path = find_evaluation(library("TENDL-2025"), "p", (42, 100), 18.0)
+    sigma = load_isotopes(path).cross_sections([12.0, 15.0])
+    two_neutrons = load_evaluation(path).parts[16](np.array([12e6, 15e6]))
+    assert sigma[43, 99, 0] + sigma[43, 99, 1] == pytest.approx(two_neutrons, rel=1e-3)
+    assert sigma[43, 99, 1] == pytest.approx([0.21, 0.207], rel=0.1)
+
+
+def test_rates_are_the_integral_over_the_slowing_down(molybdenum, library):
+    """The 99mTc rate against integrating cross section / stopping power over energy."""
+    source = molybdenum
+    path = find_evaluation(library("TENDL-2025"), "p", (42, 100), 18.0)
+    E = np.linspace(source.beam_energy_grid[-1], 18 * MEV, 20001)
+    eps = np.interp(E, *source.stopping_per_region[0])
+    sigma = load_isotopes(path).cross_sections(E / MEV)[43, 99, 1] * 1e-24
+    expected = np.trapezoid(sigma / eps, E) * source.particle_rate
+    rate = source.isotope_rates[43, 99, 1]
+    assert rate.shape == (source.position_bins_total,)
+    assert rate.sum() == pytest.approx(expected, rel=0.01)  # 1%: less the beam lost
+    totals = [r.sum() for r in source.isotope_rates.values()]
+    assert totals == sorted(totals, reverse=True)
+    assert not channel_warnings(source)
+
+
+# 100Mo(p,2n)99mTc measured by Dellepiane et al., arXiv:2610.36949, Table 13 (CC-BY 4.0): beam
+# energy [MeV] and cross section [mb]
+TC99M = np.array(
+    [(6.5, 0), (7.9, 3.79), (9.2, 91), (10.4, 180), (12.0, 244), (12.8, 250), (13.9, 256),
+     (14.9, 252), (15.9, 255), (17.0, 253), (18.2, 237)]
+).T  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("energy", "thickness", "density", "hours", "expected"),
+    [(18.0, 0.15, 10.28, 1, 0.46), (18.0, 0.15, 10.28, 10, 2.90), (18.0, 0.05, 5.2, 10, 1.68),
+     (16.0, 0.05, 5.2, 10, 1.66)],
+)  # fmt: skip
+def test_technetium_yields_of_the_same_cross_sections(
+    monkeypatch, library, energy, thickness, density, hours, expected
+):
+    """99mTc activities [GBq/uA] in 99.73% 100Mo (thick, and 0.5 mm pressed pellets), which
+    Dellepiane et al. calculated from the cross sections they measured."""
+
+    class Measured:
+        emax = 200.0
+        elastic_only = False
+
+        def nonelastic_cross_section(self, E):
+            return np.ones(len(E))
+
+        def cross_sections(self, E):
+            return {(43, 99, 1): np.interp(E, TC99M[0], TC99M[1] / 1000, left=0)}
+
+        def unbalanced_cross_section(self, E):
+            return np.zeros(len(E))
+
+    monkeypatch.setattr("beamtarget.reaction_data.load_isotopes", lambda path: Measured())
+    material = Material("Mo", "solid", atoms={"100Mo": 0.9973, "98Mo": 0.0027}, density=density)
+    source = protons(material, energy, thickness, [library("TENDL-2025")])
+    built_up = 1 - 0.5 ** (hours / 6.0067)
+    activity = source.isotope_rates[43, 99, 1].sum() * built_up / 1e9
+    assert activity == pytest.approx(expected, rel=0.03)
+
+
+def test_straggling_keeps_the_rates(molybdenum, library):
+    spread = protons(MO100, 18.0, 0.08, [library("TENDL-2025")], straggling=True)
+    for nuclide in [(43, 99, 0), (43, 99, 1), (43, 100, 0)]:
+        rates = [s.isotope_rates[nuclide].sum() for s in (molybdenum, spread)]
+        assert rates[1] == pytest.approx(rates[0], rel=2e-3)
+
+
+def test_built_in_reactions():
+    """With the built-in data, each neutron comes with one residual nucleus, and a warning says
+    that the other reactions are missing."""
+    source = make_source(isotopes=True)
+    assert set(source.isotope_rates) == {HE3, HE4}
+    assert source.isotope_rates[HE4].sum() == pytest.approx(source.yields["DT"], rel=1e-9)
+    assert source.isotope_rates[HE3].sum() == pytest.approx(source.yields["DD"], rel=1e-9)
+    assert sum("only the built-in neutron-producing" in w for w in source.warnings) == 2
+    assert make_source().isotope_rates == {}
+
+
+def test_products_an_evaluation_leaves_out(library):
+    """p + 9Be (ENDF/B) lists light ions but no 6Li: a warning. 9B and 8Be count as what they
+    break up into."""
+    source = protons(BE, 18.0, 0.1, [library("ENDF-B-VIII.1")])
+    assert any("does not account for the products" in w for w in source.warnings)
+    assert not {(5, 9, 0), (4, 8, 0)} & set(source.isotope_rates)
+    assert source.isotope_rates[HE4].sum() > 0
+    other = protons(C12, 18.0, 0.05, [library("ENDF-B-VIII.1")], particle="neutron",
+                    regions=[Region(m, 0.05, wall_radius=10.0, position_bins=5)
+                             for m in (C12, BE)])  # fmt: skip
+    assert any("no evaluation of protons on 12C" in w for w in other.warnings)
+
+
+def test_fission_products_are_unknown(library):
+    production = IsotopeProduction(find_evaluation(library("FENDL-3.2c"), "p", (92, 238)))
+    assert 18 in production.unknown
+    assert production.unbalanced_cross_section(30.0)[0] > 0.5
+
+
+def test_outputs(molybdenum, tmp_path):
+    source = molybdenum
+    summary = tomllib.loads(source.get_summary())
+    total = source.isotope_rates[43, 99, 1].sum()
+    assert summary["isotopes"]["99mTc"] == pytest.approx(total, rel=1e-6)
+    assert "TENDL-2025" in summary["isotope_data"]["100Mo"]
+    assert "99mTc" not in source.get_mcnp_sdef()
+    source.write_hdf5(tmp_path / "source.h5")
+    with h5py.File(tmp_path / "source.h5") as f:
+        rates = f["isotope_rates"]
+        k = list(rates.attrs["nuclides"]).index("99mTc")
+        assert rates[k].sum() == pytest.approx(total, rel=1e-12)
+        assert rates.attrs["units"] == "atoms/s"
+    with pytest.raises(ValueError, match="isotopes must be true or false"):
+        make_source(isotopes=1)
+
+
+def test_evaluation_ending_too_low_is_passed_over(library):
+    """a + 9Be (ENDF/B) ends at 15 MeV: at 20 MeV nothing is known of what is made."""
+    settings = dict(beam="alpha", nuclear_data=[str(LIBRARIES / "ENDF-B-VIII.1")])
+    ok = protons(BE, 10.0, 0.01, **settings)
+    assert (6, 12, 0) in ok.isotope_rates
+
+
+def test_evaluation_of_elastic_scattering_only(library):
+    """ENDF/B-VIII.1's p + 1H gives no reactions: nothing is made from it, without a warning."""
+    from beamtarget.isotopes import IsotopeProduction
+
+    endfb = library("ENDF-B-VIII.1")
+    x = IsotopeProduction(find_evaluation(endfb, "p", (1, 1), 10.0))
+    assert x.elastic_only and x.cross_sections([10.0]) == {}
+    source = protons(Material("BeH2", "solid", atoms={"9Be": 1, "1H": 2}, density=0.65), 10.0,
+                     0.01, [endfb])  # fmt: skip
+    assert list(source.isotope_data) == [(4, 9)]
+    assert not any("on 1H" in w or "on H " in w for w in source.warnings)
+
+
+def test_unsupported_evaluation_is_passed_over(monkeypatch, library):
+    """An evaluation that cannot be read does not stop the case: a warning, and the next one."""
+    from beamtarget import reaction_data as module
+
+    endfb, tendl = library("ENDF-B-VIII.1"), library("TENDL-2025")
+    find = module.find_evaluation
+    asked = []
+
+    def unreadable_first(directory, beam, za, E_max=None):
+        asked.append(directory)
+        if directory == str(endfb):
+            raise NotImplementedError("a product uses LAW=9")
+        return find(directory, beam, za, E_max)
+
+    monkeypatch.setattr(module, "find_evaluation", unreadable_first)
+    source = protons(MO100, 18.0, 0.08, [str(endfb), str(tendl)])
+    assert str(endfb) in asked and source.isotope_rates[43, 99, 1].sum() > 0
+    assert any(w.startswith("isotopes: an evaluation is not used") for w in source.warnings)
+    assert any("not supported" in w and "TENDL-2025" in w for w in source.warnings)

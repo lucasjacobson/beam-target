@@ -111,6 +111,10 @@ OPTIONAL_CASE_SETTINGS = {
     "beam_wobble_radius": None,
     "beam_max_radius": None,
     "stopping_power": "icru49",  # Stopping-power set, see STOPPING_POWERS
+    # Whether to include the spread of the beam's energy and direction (see straggling.py)
+    "straggling": False,
+    # Whether to calculate the rates at which nuclides are made in the target (isotopes.py)
+    "isotopes": False,
     # Nuclear-data libraries, searched in order for each target isotope: "drosg" (the built-in
     # two-body reactions), names of libraries defined in the user's configuration file (see
     # config.py), or directories of evaluated files (relative to the input file's directory).
@@ -490,6 +494,8 @@ def load_input(path):
                 f"{where}: stopping_power must be one of {', '.join(STOPPING_POWERS)}, "
                 f"got {s['stopping_power']!r}"
             )
+        for key in ("straggling", "isotopes"):
+            _check_type(where, key, s[key], bool)
         nuclear_data = _read_nuclear_data(where, s["nuclear_data"], path, config)
         resolved[name] = {
             "source": {
@@ -511,6 +517,8 @@ def load_input(path):
                 "angle_bin_width": float(f"{np.degrees(angle_bin_width):.12g}"),
                 "energy_bin_width": measured["energy_bin_width"],
                 "stopping_power": s["stopping_power"],
+                "straggling": s["straggling"],
+                "isotopes": s["isotopes"],
                 "beam_energy_backstop": backstop,
                 "nuclear_data": nuclear_data,
                 "units": units,

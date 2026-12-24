@@ -279,7 +279,7 @@ class SdefCard:
         s += "c     Case summary (TOML; the same as summary.toml written by write_text_files):\n"
         s += dashed_line
         s += "c\n"
-        for line in self.get_summary(run_info, title=False).splitlines():
+        for line in self.get_summary(run_info, title=False, isotopes=False).splitlines():
             s += f"c {line}".rstrip() + "\n"
         s += "c\n"
         s += dashed_line

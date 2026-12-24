@@ -7,6 +7,7 @@ import numpy as np
 
 from .nuclear import BEAMS, bin_two_body, legendre_cumulative, nuclear_mass, two_body_energy_range
 from .parallel import in_parallel
+from .straggling import AngularDiffusion
 from .units import MEV
 
 logger = logging.getLogger(__name__)
@@ -29,6 +30,9 @@ ENDF_MAX_HALVINGS = 6
 # are binned exactly, see nuclear.bin_two_body)
 ENDF_ANGLE_CELLS_PER_BIN = 8
 ENDF_MIN_ANGLE_CELLS = 180
+# The spreads of the beam's direction that emission angles are calculated for (see
+# _beam_samples): from ANGLE_SPREAD_START of an angle bin, each ANGLE_SPREAD_RATIO times the last
+ANGLE_SPREAD_START, ANGLE_SPREAD_RATIO = 0.1, 1.3
 
 
 def _interpolation_change(fine, coarse):
@@ -81,6 +85,87 @@ class Spectra:
         sigma = np.nan_to_num(4 * np.pi * total * c0)
         return sigma, [(reaction.masses(), sigma)]
 
+    def _beam_samples(self, density):
+        """The beam energies at which to calculate a reaction with this density of target atoms
+        [1/cm^3] in each internal bin.
+
+        Returns (E, coef, rows, num_rows, finish): the beam energies [MeV]; the n_target dx
+        (beam fraction) [1/b] of each, multiplying a cross section; the row of the spectra
+        each belongs to; the number of rows; and finish(spectra, sigma), which turns spectra
+        with those rows, and the cross section at each energy, into the spectra on the
+        output position bins and the mean cross section in each internal bin.
+
+        Without straggling there is one energy per internal bin, and the rows are the output
+        position bins. With it, there is one per output position bin and energy cell of the
+        beam (see straggling.Occupancy). The spread of the beam's direction (scattering, and
+        the divergence div of a uniform beam, whose directions fill a disc of radius div:
+        a variance of div^2/4) differs between them, so each is shared between two of a set
+        of spreads (linearly in the variance, which keeps the variance), each with its own
+        row, and finish spreads the emission angles (see straggling.AngularDiffusion).
+        """
+        num_internal = len(self.dx)
+        output_rows = self._output_position_index()
+        if self.occupancy is None:
+            E = self.beam_energy_mids / MEV
+            idx = np.flatnonzero((density > 0) & (E > 0))
+
+            def finish(spectra, sigma):
+                sigma_mids = np.zeros(num_internal)
+                sigma_mids[idx] = sigma
+                return spectra, sigma_mids
+
+            coef = density[idx] * 1e-24 * self.dx[idx] * self.beam_fraction_mids[idx]
+            return E[idx], coef, output_rows[idx], self.position_bins_total, finish
+
+        occupancy = self.occupancy
+        use = density[occupancy.step] > 0
+        k, m, path = occupancy.step[use], occupancy.cell[use], occupancy.path[use]
+        weight = density[k] * 1e-24 * path * self.beam_fraction_mids[k]
+        cells = len(occupancy.energy)
+        key, place = np.unique(output_rows[k] * cells + m, return_inverse=True)
+        weight = np.bincount(place, weight, minlength=len(key))
+        row, cell = key // cells, key % cells
+        divergence = self.divergence_mids[self.out_grid_inds[:-1]]
+        variance = occupancy.angle_variance[cell] + divergence[row] ** 2 / 4
+
+        # The spreads: 0, then growing by ANGLE_SPREAD_RATIO from a fraction of a bin
+        smallest = (ANGLE_SPREAD_START * np.radians(self.angle_bin_width)) ** 2
+        if self.num_angle_bins_out == 1 or len(key) == 0:
+            spreads = np.zeros(1)
+        else:
+            top = max(variance.max(), smallest)
+            count = int(np.ceil(np.log(top / smallest) / np.log(ANGLE_SPREAD_RATIO**2))) + 1
+            spreads = np.append(0.0, smallest * ANGLE_SPREAD_RATIO ** (2 * np.arange(count)))
+        n = len(spreads)
+        if n == 1:
+            index, coef, node = np.arange(len(key)), weight, np.zeros(len(key), dtype=int)
+        else:
+            i = np.clip(np.searchsorted(spreads, variance, side="right") - 1, 0, n - 2)
+            t = np.clip((variance - spreads[i]) / (spreads[i + 1] - spreads[i]), 0, 1)
+            index = np.tile(np.arange(len(key)), 2)
+            coef = np.concatenate((weight * (1 - t), weight * t))
+            node = np.concatenate((i, i + 1))
+        used = coef > 0
+        index, coef, node = index[used], coef[used], node[used]
+        pairs, rows = np.unique(row[index] * n + node, return_inverse=True)
+        diffusion = AngularDiffusion(self.angle_grid_out) if n > 1 else None
+
+        def finish(spectra, sigma):
+            out = np.zeros((self.position_bins_total, *spectra.shape[1:]))
+            for j in range(n):
+                here = np.flatnonzero(pairs % n == j)
+                if len(here) == 0:
+                    continue
+                part = spectra[here]
+                if spreads[j] > 0:
+                    part = np.einsum("ab,rbe->rae", diffusion.matrix(spreads[j]), part)
+                np.add.at(out, pairs[here] // n, part)
+            sigma_cells = np.zeros(cells)  # One value per cell, whatever its row
+            sigma_cells[cell[index]] = sigma
+            return out, occupancy.per_step(sigma_cells, num_internal) / self.dx
+
+        return occupancy.energy[cell[index]] / MEV, coef, rows, len(pairs), finish
+
     def _output_position_index(self):
         """Return the output position bin of each internal position bin."""
         offsets = np.cumsum(np.concatenate(([0], self.position_bins[:-1])))
@@ -119,9 +204,12 @@ class Spectra:
         """
         reaction = self.reactions[rxn]
         masses = reaction.masses()
-        E = self.beam_energy_mids / MEV  # The kinematics are in MeV
+        density = self.target_density_mids[rxn]
+        E, coef, rows, num_rows, finish = self._beam_samples(density)
         width = self.energy_bin_width / MEV
-        low, high = two_body_energy_range(E, *masses)
+        # Over the whole beam, also where it does not meet this target
+        E_all = self.beam_energy_mids / MEV  # The kinematics are in MeV
+        low, high = two_body_energy_range(np.append(E_all, E), *masses)
         if np.all(np.isnan(low)):
             lowest = highest = 0.0
         else:
@@ -130,18 +218,16 @@ class Spectra:
         num = max(1, int(round((np.ceil(highest / width) * width - energy_min) / width)))
         grid = np.linspace(energy_min, energy_min + num * width, num + 1)
 
-        density = self.target_density_mids[rxn]
-        idx = np.flatnonzero((density > 0) & (E > 0))
         # dsigma/dmu = 2 pi total sum_l coeffs[l] P_l(mu) [b], at each active bin
         data = self.xs_data[rxn]
-        E_data = reaction.data_energy(self.beam_energy_mids[idx])
+        E_data = reaction.data_energy(E * MEV)
         total = np.interp(E_data, data["E"], data["total"], left=0, right=np.nan)
         coeffs = np.column_stack(
             [
                 np.interp(E_data, data["E"], column, left=0, right=np.nan)
                 for column in data["coeffs"].T
             ]
-        ).reshape(len(idx), -1)
+        ).reshape(len(E), -1)
         # Only up to the last coefficient that is not zero anywhere (the higher ones are zero
         # at low beam energies)
         used = np.flatnonzero(np.any(coeffs != 0, axis=0))
@@ -153,19 +239,10 @@ class Spectra:
         def cumulative(index, x):
             return legendre_cumulative(b[index], x)
 
-        coef = density[idx] * 1e-24 * self.dx[idx] * self.beam_fraction_mids[idx]
         per_particle, sigma = bin_two_body(
-            E[idx],
-            coef,
-            self._output_position_index()[idx],
-            self.position_bins_total,
-            self.angle_grid_out,
-            grid,
-            masses,
-            cumulative,
+            E, coef, rows, num_rows, self.angle_grid_out, grid, masses, cumulative
         )
-        sigma_mids = np.zeros(len(E))
-        sigma_mids[idx] = sigma
+        per_particle, sigma_mids = finish(per_particle, sigma)
         return {"energy_grid": grid * MEV, "per_particle": per_particle, "sigma_mids": sigma_mids}
 
     def _endf_spectrum(self, rxn):
@@ -190,30 +267,26 @@ class Spectra:
         production cross section [b] at each internal bin (as interpolated)}.
         """
         production = self.reactions[rxn].production
-        E = self.beam_energy_mids / MEV  # The nuclear data are in MeV
-        density = self.target_density_mids[rxn]
-        active = (density > 0) & (E > 0)
+        # The nuclear data are in MeV
+        E, coef, rows, num_rows, finish = self._beam_samples(self.target_density_mids[rxn])
         width = self.energy_bin_width / MEV
-        sigma_mids = np.zeros(len(E))
-        if not np.any(active):
+        if len(E) == 0:
             grid = np.array([0.0, width])
             per_particle = np.zeros((self.position_bins_total, self.num_angle_bins_out, 1))
             return {
                 "energy_grid": grid * MEV,
                 "per_particle": per_particle,
-                "sigma_mids": sigma_mids,
+                "sigma_mids": np.zeros(len(self.dx)),
             }
 
-        num = max(1, int(np.ceil(production.max_lab_energy(E[active].max()) / width)))
+        num = max(1, int(np.ceil(production.max_lab_energy(E.max()) / width)))
         grid = np.arange(num + 1) * width
-        per_particle = np.zeros((self.position_bins_total, self.num_angle_bins_out, num))
-        idx = np.flatnonzero(active)
+        per_particle = np.zeros((num_rows, self.num_angle_bins_out, num))
+        sigma_samples = np.zeros(len(E))
         # Angle cells over which each distribution is integrated: several per output angle bin
         num_cm_angles = max(
             ENDF_MIN_ANGLE_CELLS, ENDF_ANGLE_CELLS_PER_BIN * self.num_angle_bins_out
         )
-        coef = density[idx] * 1e-24 * self.dx[idx] * self.beam_fraction_mids[idx]
-        rows = self._output_position_index()[idx]
 
         # Smooth channels, interpolated between beam energies: continua (LAW=1, 6) and lab-frame
         # tables (LAW=7), each on its own grid of beam energies
@@ -235,21 +308,22 @@ class Spectra:
                 )
 
             spectra, sigma = self._interpolated_spectra(
-                rxn, group, E[idx], coef, rows, spectrum_at, per_particle.shape
+                rxn, group, E, coef, rows, spectrum_at, per_particle.shape
             )
             per_particle += spectra
-            sigma_mids[idx] += sigma
+            sigma_samples += sigma
         if production.has_two_body:  # Discrete levels: at each bin's own beam energy
             two_body, sigma_two_body = production.two_body_spectrum(
-                E[idx],
+                E,
                 coef,
                 rows,
-                self.position_bins_total,
+                num_rows,
                 self.angle_grid_out,
                 grid,
             )
             per_particle += two_body
-            sigma_mids[idx] += sigma_two_body
+            sigma_samples += sigma_two_body
+        per_particle, sigma_mids = finish(per_particle, sigma_samples)
         return {"energy_grid": grid * MEV, "per_particle": per_particle, "sigma_mids": sigma_mids}
 
     def _interpolated_spectra(self, rxn, group, E, coef, rows, spectrum_at, shape):

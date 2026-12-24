@@ -30,6 +30,10 @@ is funded by SHINE Technologies.
   `"helion"`, or `"alpha"`) in a case gives the source of that particle instead, from evaluated
   data. Photon lines are Doppler shifted, and broadened by the recoil of the nucleus
   where the data identify it.
+- **Straggling** (optional, `straggling = true`): the spread of the beam's energy and direction
+  as it slows down.
+- **Isotope production** (optional, `isotopes = true`): the rate at which the beam makes each
+  nuclide in the target, isomers such as ⁹⁹ᵐTc included, along the beam and in total.
 - **Solving for a setting:** give the beam energy wanted at the backstop, and the code finds
   a region's length, pressure, or density; give the neutron yield wanted, and it finds the
   beam current.
@@ -139,7 +143,7 @@ measurements, and how to choose between libraries.
 
 ## Validation
 
-The test suite (`python -m pytest -m ""`, about 850 tests) checks the physics and the outputs,
+The test suite (`python -m pytest -m ""`, about 900 tests) checks the physics and the outputs,
 including:
 
 - **MCNP and OpenMC sampling:** MCNP and OpenMC sample the generated sources, and the sampled
@@ -156,17 +160,39 @@ including:
   thick targets are compared with MCNP 6.3's from the same data. They agree, except
   that MCNP makes 10% more protons in 18 MeV p + ⁹Be than its own data give (see the
   [data README](src/beamtarget/data/README.md#photons-and-light-ions)).
+- **Straggling:** the energy spread agrees with MCNP 6.3's within 3% for protons in beryllium
+  (to a third of their energy) and lithium, and with a random walk of single particles. The
+  direction spread is 5–12% narrower than MCNP's, which has the wide-angle tails too.
+- **Isotope production:** from the ¹⁰⁰Mo(p,2n)⁹⁹ᵐTc cross sections measured by
+  [Dellepiane et al.](https://arxiv.org/abs/2610.36949), the ⁹⁹ᵐTc yields they calculated for
+  four targets are reproduced within 3%. With an evaluation, the yields are as good as its cross
+  sections: TENDL-2025's give 15% less in a thick target at 18 MeV.
 - **Reference results:** yields for D/T gas targets are pinned, so that any change in them is
   deliberate.
 
 ## Assumptions and limitations
 
-- **Straggling** of the beam's energy and direction is neglected. In gas targets its effect is
-  well below the output bins (range straggling of about 3%, and a few degrees of direction
-  spread late in the range); in solid targets it smears the correlation between angle and
-  energy more, but does not change the yields.
+- **Straggling** of the beam's energy and direction is off by default. It hardly changes the
+  yields of targets that stop the beam; it smooths the spectra of thick solid targets, and
+  spreads the directions by a few degrees late in the range. With `straggling = true`, the energy
+  spread is Bohr's (reduced at low speeds), and the direction spread is the Gaussian part of
+  Molière's multiple scattering. The rare large energy losses and deflections are left out, and
+  the spread of the beam's path sideways and its lengthening by scattering are too. The two
+  spreads are taken as independent at each energy. See
+  [`straggling.py`](src/beamtarget/straggling.py).
 - **Divergence** only grows the beam radius: the beam particles are taken to move along the
-  axis (a 36 mrad divergence tilts them by about 2°, the same order as straggling).
+  axis (a 36 mrad divergence tilts them by about 2°, the same order as straggling). With
+  `straggling = true`, their directions are spread over the divergence too, though not in step
+  with their distance from the axis.
+- **Isotope production** counts only what the beam makes directly, as a rate [atoms/s]: with
+  no decay (for a radioactive nuclide the rate is also its saturation activity, in Bq), no
+  feeding from the decay of others, and no reactions of neutrons or other secondary
+  particles. The beam's own nuclide and the target's are left out, as most of those are
+  scattered. Fission products are not given by the evaluations. With only the built-in data,
+  just the neutron-producing reactions count. A warning says where products are missing or do not
+  add up, as for p + ⁹Be in ENDF/B and p + ¹⁸O in JENDL-5, and where an evaluation is passed
+  over because its format is not supported. A case must still emit some of its
+  `particle`.
 - **Beam profile:** by default (`beam_radius_entry`) the beam is uniform across its radius
   and expands self-similarly, so the scraped fraction is that of a flat profile. This is not
   necessarily conservative: it scrapes more than a centrally peaked beam, but less than a
@@ -210,7 +236,7 @@ including:
 
 Run the tests with `python -m pytest`: in parallel, and without the slow ones (MCNP and OpenMC
 sampling, convergence, and regression), about 20 s on 16 cores. `python -m pytest -m slow` runs
-those alone (one to two minutes), and `python -m pytest -m ""` runs everything. Tests that need
+those alone (two to three minutes), and `python -m pytest -m ""` runs everything. Tests that need
 full nuclear-data libraries find them in your configuration file (see the
 [data README](src/beamtarget/data/README.md#evaluated-nuclear-data-libraries-nuclear_data)) and
 are skipped without them: every library named there is read (a sample of TENDL), and two look for

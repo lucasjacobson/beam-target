@@ -61,6 +61,8 @@ hold one value per bin.
 | `beam_energy_grid`, `radius_grid`, `scrape_grid`, `current_grid` | Beam energy, edge radius, fraction scraped off, and current at each position grid point |
 | `beam_energy_mids`, `radius_mids`, `scrape_mids`, `current_mids` | The same per position bin, as used in the SDEF card and `axial_profile.txt` |
 | `angle_grid` | Emission-angle mesh [deg] |
+| `beam_energy_sigma_mids`, `beam_angle_sigma_mids` | With `straggling` only: the standard deviations of the beam's energy, and of its direction [deg] in each plane (its divergence included), over each position bin. `beam_energy_grid` stays the energy without straggling |
+| `isotope_rates` | With `isotopes` only: the rate at which each nuclide is made [atoms/s] in each position bin, shape `(nuclides, len(x_grid) - 1)`; attributes `nuclides` (names, such as `99mTc`) and `dimensions` |
 | `neutron_energy_grid_<rxn>` | Neutron energy mesh of each reaction |
 | `neutrons_<rxn>` | Neutrons emitted [n/s] in each (position, angle, energy) bin, shape `(len(x_grid) - 1, len(angle_grid) - 1, len(neutron_energy_grid_<rxn>) - 1)`; attributes `dimensions` (the axes), `reaction` (such as `D(d,n)3He`), and `data` (the nuclear data used) |
 
@@ -165,6 +167,8 @@ The key inputs and results as TOML, with units in comments, in these tables:
   energy, current, and radius at the backstop, the beam power (entering, deposited in the
   target, carried onto the wall by scraping, lost to nuclear reactions, and reaching the
   backstop), and the fractions of the beam and of the neutrons lost.
+- `[isotopes]` (with `isotopes` only): the total rate of each nuclide made in the target
+  [atoms/s], largest first, and `[isotope_data]`: the nuclear data for each target isotope.
 - `[materials.<name>]`: each material's phase, density (solids), and composition.
 - `[reactions.<rxn>]`: each reaction present, and the nuclear data it came from.
 

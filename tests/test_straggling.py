@@ -1,0 +1,190 @@
+"""Straggling of the beam's energy and direction (straggling.py)."""
+
+import h5py
+import numpy as np
+import pytest
+from conftest import channel_warnings, make_source
+from regression_cases import BE, LI7, LIBRARIES
+
+from beamtarget import BeamTarget, Region, load_input
+from beamtarget.cli import InputError
+from beamtarget.straggling import AngularDiffusion, RangeTable, _slowed, energy_variance
+from beamtarget.units import KEV, MEV, MILLIAMPERE
+
+LIB_BE = str(LIBRARIES / "ENDF-B-VIII.1")
+
+# MCNP 6.3 (mode h, 400000 protons): the depth [cm] in a target, and there the median energy
+# [MeV] of the beam, half the width between the 16th and 84th percentiles of its energy [keV],
+# and the standard deviation of its projected direction [deg] (from the median angle)
+MCNP_SPREADS = {
+    "Be": [(0.05, 15.7225, 86.19, 0.757), (0.1, 13.1420, 129.67, 1.208),
+           (0.15, 10.0574, 185.31, 1.697), (0.2, 5.8677, 308.02, 2.454)],
+    "Li": [(2e-4, 2.4882, 2.62, 0.110), (5e-4, 2.4699, 4.22, 0.189), (1e-3, 2.4393, 5.99, 0.283)],
+}  # fmt: skip
+
+
+def protons(material, energy, length, straggling=True, **kw):
+    settings = dict(
+        name="test",
+        regions=[Region(material, length, wall_radius=10.0, position_bins=20)],
+        beam_energy_entry=energy * MEV,
+        beam_current=1 * MILLIAMPERE,
+        beam_radius_entry=0.1,
+        angle_bin_width=10.0,
+        energy_bin_width=0.1 * MEV,
+        beam="proton",
+        nuclear_data=["drosg", LIB_BE],
+        straggling=straggling,
+    )
+    return BeamTarget(**settings | kw)
+
+
+@pytest.fixture(scope="module")
+def beryllium():
+    """18 MeV protons into 2 mm of beryllium, without and with straggling."""
+    return [protons(BE, 18.0, 0.2, straggling=s) for s in (False, True)]
+
+
+def energies_at(source, depth, probabilities):
+    """Energies [eV] below which these fractions of the beam lie, at a depth of a target of
+    one region."""
+    table = RangeTable(
+        source.beam, source.materials[0], source.atom_density_per_region[0],
+        *source.stopping_per_region[0], source.beam_energy_entry,
+    )  # fmt: skip
+    start = np.array([source.beam_energy_entry])
+    E = np.linspace(table.bottom, start[0], 20000)
+    below = _slowed(
+        np.array([depth]), E, table.range_at(E), -table.variance_at(E),
+        table.range_at(start), -table.variance_at(start), start, np.ones(1),
+    )  # fmt: skip
+    return np.interp(probabilities, below + 1e-13 * np.arange(len(E)), E)
+
+
+@pytest.mark.parametrize("name", MCNP_SPREADS)
+def test_spreads_agree_with_mcnp(name, beryllium):
+    """The energy spread agrees with MCNP's Vavilov straggling to 3%, near the end of the range
+    too. The direction spread is up to 15% narrower: a Gaussian leaves out the tails."""
+    source = beryllium[1] if name == "Be" else protons(LI7, 2.5, 1e-3)
+    for depth, median, width, angle in MCNP_SPREADS[name]:
+        low, middle, high = energies_at(source, depth, [0.16, 0.5, 0.84]) / KEV
+        assert middle == pytest.approx(median * 1000, rel=5e-3)
+        assert (high - low) / 2 == pytest.approx(width, rel=0.03)
+        mean = np.interp(depth, source.x_grid, source.beam_energy_grid)
+        cell = np.argmin(np.abs(source.occupancy.energy - mean))
+        sigma = np.degrees(np.sqrt(source.occupancy.angle_variance[cell]))
+        assert 0.85 * angle < sigma < 1.02 * angle
+
+
+def test_energy_spread_matches_a_random_walk(beryllium):
+    """The spread over depth is that of particles followed one by one with the same stopping
+    power and energy variance."""
+    source = beryllium[1]
+    density = source.atom_density_per_region[0]
+    rng = np.random.default_rng(1)
+    steps, bins = 2000, source.position_bins_total
+    dx = source.x_grid[-1] / steps
+    E = np.full(20000, source.beam_energy_entry)
+    sums = np.zeros((bins, 2))
+    for i in range(steps):
+        loss = np.interp(E, *source.stopping_per_region[0]) * density * dx
+        variance = energy_variance("p", 4, E) * density * dx
+        middle = E - loss / 2
+        sums[i * bins // steps] += middle.mean(), (middle**2).mean()
+        E = E - loss + np.sqrt(variance) * rng.standard_normal(len(E))
+    mean, square = (sums / (steps / bins)).T
+    sigma = np.sqrt(square - mean**2)
+    assert source.beam_energy_sigma_out == pytest.approx(sigma, rel=0.05)
+
+
+def test_yield_and_power_are_kept(beryllium):
+    plain, spread = beryllium
+    assert spread.yield_total == pytest.approx(plain.yield_total, rel=1e-3)
+    path = spread.occupancy.per_step(np.ones(len(spread.occupancy.energy)), len(spread.dx))
+    assert path == pytest.approx(spread.dx, rel=1e-6)  # No particle has stopped
+    for source in beryllium:
+        total = source.deposited_power + source.wall_power + source.backstop_power
+        assert total == pytest.approx(source.beam_power_entry, rel=1e-9)
+    # A target that stops the beam: the last of it stops at different depths
+    plain, spread = (protons(BE, 18.0, 0.4, straggling=s) for s in (False, True))
+    assert spread.yield_total == pytest.approx(plain.yield_total, rel=1e-3)
+    assert spread.backstop_power == pytest.approx(0, abs=1e-6 * spread.beam_power_entry)
+
+
+def test_regions_can_be_divided():
+    """Two regions of one material give what one region of their length gives."""
+    one = protons(BE, 18.0, 0.2)
+    halves = [Region(BE, 0.1, wall_radius=10.0, position_bins=10) for _ in range(2)]
+    two = protons(BE, 18.0, None, regions=halves)
+    assert two.yield_total == pytest.approx(one.yield_total, rel=1e-3)
+    assert two.beam_energy_sigma_out == pytest.approx(one.beam_energy_sigma_out, rel=0.03)
+    rows = [s.neutrons["p9Be_xn"].sum(axis=(1, 2)) for s in (one, two)]
+    assert rows[1] == pytest.approx(rows[0], rel=5e-3)
+
+
+@pytest.mark.parametrize("width", [2.0, 5.0])
+def test_direction_diffusion(width):
+    """Diffusion on the sphere conserves particles, leaves an isotropic source alone, and
+    lowers the mean cosine by exp(-variance)."""
+    edges = np.linspace(0, 180, int(180 / width) + 1)
+    diffusion = AngularDiffusion(edges)
+    middle = np.radians((edges[1:] + edges[:-1]) / 2)
+    size = -np.diff(np.cos(np.radians(edges)))
+    variance = np.radians(12.0) ** 2
+    matrix = diffusion.matrix(variance)
+    assert matrix.sum(axis=0) == pytest.approx(1, abs=1e-9)
+    assert matrix @ size == pytest.approx(size, rel=1e-9)
+    ahead = size * np.exp(5 * np.cos(middle))
+    mean = [np.sum(np.cos(middle) * f) / np.sum(f) for f in (ahead, matrix @ ahead)]
+    assert mean[1] / mean[0] == pytest.approx(np.exp(-variance), rel=2e-3)
+
+
+def test_divergence_tilts_the_directions():
+    """With straggling, a diverging beam's own directions count too: a disc of radius div."""
+    plain, wide = (
+        make_source(straggling=True, divergence=[d], wall_radius=50.0) for d in (0.0, 200.0)
+    )
+    added = np.sqrt(wide.beam_angle_sigma_out**2 - plain.beam_angle_sigma_out**2)
+    assert added == pytest.approx(0.1, rel=1e-6)
+    assert wide.yield_total == pytest.approx(plain.yield_total, rel=1e-9)
+    ahead = [s.neutrons["DT"].sum(axis=(0, 2))[0] for s in (plain, wide)]
+    assert ahead[1] < ahead[0]
+
+
+def test_isotropic_mesh_and_outputs(tmp_path):
+    source = make_source(straggling=True, angle_bin_width=180.0)
+    assert source.yield_total == pytest.approx(make_source().yield_total, rel=2e-3)
+    assert not channel_warnings(source)
+    source.write_hdf5(tmp_path / "source.h5")
+    with h5py.File(tmp_path / "source.h5") as f:
+        assert f["beam_energy_sigma_mids"].shape == (source.position_bins_total,)
+        assert f["beam_energy_sigma_mids"].attrs["units"] == "keV"
+        assert np.all(np.diff(f["beam_angle_sigma_mids"][()]) > 0)
+        assert f["inputs/straggling"][()]
+    assert "straggling " in source.get_summary()
+
+
+def test_setting(tmp_path):
+    text = """
+[materials.Li]
+phase = "solid"
+density = "0.534 g/cm3"
+atoms = { Li = 1 }
+[cases.a]
+beam = "proton"
+regions = [{ material = "Li", length = "10 um", position_bins = 5 }]
+beam_energy_entry = "2.5 MeV"
+beam_current = "1 mA"
+beam_radius_entry = "1 cm"
+angle_bin_width = "10 deg"
+energy_bin_width = "10 keV"
+"""
+    path = tmp_path / "in.toml"
+    for extra, expected in (("", False), ("straggling = true\n", True)):
+        path.write_text(text + extra)
+        assert load_input(path)["a"]["source"]["straggling"] is expected
+    path.write_text(text + 'straggling = "yes"\n')
+    with pytest.raises(InputError, match="straggling must be bool"):
+        load_input(path)
+    with pytest.raises(ValueError, match="straggling must be true or false"):
+        make_source(straggling="yes")

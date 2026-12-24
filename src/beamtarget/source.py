@@ -71,6 +71,7 @@ from .results import Results
 from .sdef import SdefCard
 from .slowing import SRIM_STOPPING_FILE, STOPPING_POWERS, read_srim_h5, slow_down
 from .spectra import Spectra
+from .straggling import Occupancy
 from .units import DEFAULT_UNITS, KEV, KILOWATT, MEV, MILLIAMPERE, quantity_of, unit_name
 from .version import CODE_DIR
 
@@ -184,6 +185,11 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             "neutron" (default), "photon", "proton", "deuteron", "triton", "helion", or
             "alpha". All but neutrons need evaluated data (nuclear_data). yield_total and
             energy_bin_width are then this particle's.
+        straggling: Whether to include the straggling of the beam's energy and direction, and
+            the directions its divergence gives it (see straggling.py). False (default) gives
+            every beam particle the mean energy at each depth, moving along the axis.
+        isotopes: Whether to calculate the rate at which each nuclide is made in the target
+            (see calculate_isotopes). False by default.
     """
 
     def __init__(
@@ -206,6 +212,8 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         beam_wobble_radius=None,
         beam_max_radius=None,
         particle="neutron",
+        straggling=False,
+        isotopes=False,
     ):
         t0 = time.time()
 
@@ -249,6 +257,12 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             names = ", ".join(f'"{n}"' for n in PARTICLES)
             raise ValueError(f"{self.name}: particle must be one of {names}, got {particle!r}")
         self.particle = PARTICLES[particle]
+        if not isinstance(straggling, (bool, np.bool_)):
+            raise ValueError(f"{self.name}: straggling must be true or false, got {straggling!r}")
+        self.straggling = bool(straggling)
+        if not isinstance(isotopes, (bool, np.bool_)):
+            raise ValueError(f"{self.name}: isotopes must be true or false, got {isotopes!r}")
+        self.isotopes = bool(isotopes)
         # The entries as given (names or directories) and what each resolves to
         try:
             self.nuclear_data_given, self.nuclear_data = resolve_nuclear_data(nuclear_data)
@@ -317,6 +331,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         self.setup_regions()
 
         self.calculate_beam_energy()
+        self.calculate_straggling()
         self.calculate_scraping()
         self.calculate_attenuation()
         self.calculate_reactions()
@@ -325,6 +340,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         self.calculate_beam_current()
         self.calculate_beam_power()
         self.bin_neutrons()
+        self.calculate_isotopes()
         self.check_position_mesh()
 
         # Recorded once, so every output of this case has the same creation time
@@ -691,6 +707,59 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             f"{self.beam_energy_grid[-1] / KEV:.3f} keV"
         )
 
+    def calculate_straggling(self):
+        """Spread the beam's energy and direction (see straggling.py), if straggling is on.
+
+        Sets self.occupancy (a straggling.Occupancy, or None), self.mean_energy_grid (the mean
+        energy of the beam particles at each internal grid point [eV], those that have stopped
+        included; beam_energy_grid without straggling) and, with straggling, the standard
+        deviations of the energy [eV] and projected direction [rad] of the particles still
+        moving in each output position bin (NaN where there are none).
+        """
+        self.occupancy = None
+        self.mean_energy_grid = self.beam_energy_grid
+        if not self.straggling:
+            return
+        occupancy = self.occupancy = Occupancy(
+            self.beam,
+            self.materials,
+            self.atom_density_per_region,
+            self.stopping_per_region,
+            self.position_bins_internal,
+            self.dx,
+            self.beam_energy_grid,
+        )
+        # Energy lost in each step: the path in each energy cell times the stopping power
+        k, m, path = occupancy.step, occupancy.cell, occupancy.path
+        region = np.repeat(np.arange(self.num_regions), self.position_bins_internal)
+        stopping_power = np.array(
+            [
+                np.interp(occupancy.energy, *self.stopping_per_region[r])
+                * self.atom_density_per_region[r]
+                for r in range(self.num_regions)
+            ]
+        )
+        lost = np.bincount(k, path * stopping_power[region[k], m], minlength=len(self.dx))
+        total = np.sum(lost)
+        if self.beam_energy_grid[-1] == 0 or total > self.beam_energy_entry:
+            lost *= self.beam_energy_entry / total  # All of it, with what the table leaves out
+        self.mean_energy_grid = np.maximum(
+            self.beam_energy_entry - np.concatenate(([0.0], np.cumsum(lost))), 0.0
+        )
+
+        rows = self._output_position_index()[k]
+        energy = occupancy.energy[m]
+        angle = occupancy.angle_variance[m] + self.divergence_mids[k] ** 2 / 4
+        with np.errstate(invalid="ignore", divide="ignore"):
+            moving, mean, square, tilt = (
+                np.bincount(rows, path * f, minlength=self.position_bins_total)
+                for f in (np.ones(len(k)), energy, energy**2, angle)
+            )
+            self.beam_energy_sigma_out = np.sqrt(
+                np.maximum(square / moving - (mean / moving) ** 2, 0)
+            )
+            self.beam_angle_sigma_out = np.sqrt(tilt / moving)
+
     def calculate_scraping(self, use_atan=False):
         """Grow the beam radius with divergence and work out how much is scraped.
 
@@ -804,10 +873,12 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         (neither scraped nor removed), averaged over each internal bin.
         """
         removal = np.zeros(self.position_bins_internal_total)  # [1/cm]
-        E = self.beam_energy_mids / MEV
+        E = (self.beam_energy_mids if self.occupancy is None else self.occupancy.energy) / MEV
         for rxn, reaction in self.reactions.items():
             if self._is_endf(rxn):
                 sigma = reaction.production.nonelastic_cross_section(E) * 1e-24
+                if self.occupancy is not None:
+                    sigma = self.occupancy.per_step(sigma, len(self.dx)) / self.dx
                 removal += self.target_density_mids[rxn] * sigma
         self.survival_grid = np.exp(-np.concatenate(([0.0], np.cumsum(removal * self.dx))))
         self.survival_mids = (self.survival_grid[:-1] + self.survival_grid[1:]) / 2
@@ -876,14 +947,15 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         self.wall_power, self.nuclear_power and self.backstop_power [W].
         """
         charge = BEAMS[self.beam].charge
-        beam_energy_mids = (self.beam_energy_grid[:-1] + self.beam_energy_grid[1:]) / 2
+        energy = self.mean_energy_grid
+        beam_energy_mids = (energy[:-1] + energy[1:]) / 2
         w, s = 1 - self.scrape_grid, self.survival_grid
         scraped = self.beam_current * (w[:-1] - w[1:]) * s[:-1]
         removed = self.beam_current * w[1:] * (s[:-1] - s[1:])
         nuclear_power_mids = beam_energy_mids * removed / charge
         self.nuclear_power = np.sum(nuclear_power_mids)
         self.deposited_power_mids = (
-            self.current_mids * -np.diff(self.beam_energy_grid) / charge + nuclear_power_mids
+            self.current_mids * -np.diff(energy) / charge + nuclear_power_mids
         )
         self.wall_power_mids = beam_energy_mids * scraped / charge
         self.deposited_power_mids_out = np.add.reduceat(
@@ -892,7 +964,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         self.wall_power_mids_out = np.add.reduceat(self.wall_power_mids, self.out_grid_inds[:-1])
         self.deposited_power = np.sum(self.deposited_power_mids)
         self.wall_power = np.sum(self.wall_power_mids)
-        self.backstop_power = self.beam_energy_grid[-1] * self.current_grid[-1] / charge
+        self.backstop_power = energy[-1] * self.current_grid[-1] / charge
         kW = KILOWATT
         logger.debug(
             f"{self.name}: beam power {self.beam_power_entry / kW:.4g} kW: "

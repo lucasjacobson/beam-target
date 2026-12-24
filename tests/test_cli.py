@@ -117,6 +117,8 @@ EXAMPLE_CASES = [
     "DT50_gaussian",
     "DT50_wobbled",
     "DT50_srim",
+    "DT50_straggling",
+    "p_Li_isotopes",
     "DT50_beam_stops",
     "DT50_find_length",
     "DT50_find_pressure",
@@ -172,6 +174,10 @@ def test_example_cases_show_their_features(example_sources):
     assert s["p_Be_photons"].reactions_present() == ["p9Be_xg"]
     assert list(s["p_Be_photons"].beam_energy_grid) == list(s["p_Be_thick"].beam_energy_grid)
     assert s["DT50_srim"].stopping_power == "srim"
+    assert s["DT50_straggling"].straggling and not s["DT50"].straggling
+    assert s["DT50_straggling"].yield_total == pytest.approx(s["DT50"].yield_total, rel=2e-3)
+    assert 3.3 * KEV < s["DT50_straggling"].beam_energy_sigma_out.max() < 3.7 * KEV
+    assert list(s["p_Li_isotopes"].isotope_rates) == [(4, 7, 0)]
     assert s["DT50_beam_stops"].beam_energy_grid[-1] == 0
     assert s["DT50_beam_stops"].backstop_power == 0
     assert s["DT50_find_length"].calculated == "length"

@@ -1,5 +1,6 @@
 """The reactions of a case: which nuclear-data library gives each target isotope's, the DROSG-2000
-cross-section files, and warnings about neutrons the data leave out."""
+cross-section files, warnings about what the data leave out, and the rates of isotope
+production."""
 
 import logging
 import os
@@ -8,7 +9,8 @@ import re
 import numpy as np
 
 from .config import DROSG, ConfigError, load_config
-from .endf import EndfReaction, find_evaluation, load_evaluation
+from .endf import EndfReaction, describe_evaluation, find_evaluation, load_evaluation
+from .isotopes import load_isotopes
 from .nuclear import BEAMS, REACTIONS, atom_name, cm_energy, coulomb_barrier, neutron_channels
 from .units import KEV, MEV
 
@@ -17,6 +19,9 @@ logger = logging.getLogger(__name__)
 # Warn if the explicit channels of an evaluation cover less than this fraction of its
 # non-elastic cross section at the beam energy (the neutrons of the rest are missing)
 ENDF_MISSING_WARNING = 0.01
+# Warn if the products of more than this fraction of an evaluation's reactions are not known (see
+# calculate_isotopes)
+ISOTOPE_MISSING_WARNING = 0.05
 # Targets from thorium (Z = 90) up can fission: warn unless their evaluation gives fission
 # (MT=18) neutrons explicitly
 FISSION_MIN_Z = 90
@@ -451,3 +456,108 @@ class ReactionData:
                 f"it for {atom_name(*za)}"
             )
         return None
+
+    def calculate_isotopes(self):
+        """Calculate the rate at which the beam makes each nuclide in the target, if isotopes is
+        on.
+
+        For each target isotope the cross sections come from the first evaluated library in
+        nuclear_data that has it and reaches the beam energy (see isotopes.py). The built-in
+        DROSG reactions are used only for isotopes with none, because they are just the
+        neutron-producing ones: D(d,n)3He without D(d,p)T, for example. A warning says so, and
+        one says where an evaluation does not give all its products.
+
+        Sets self.isotope_rates ({(Z, A, isomer): atoms/s in each output position bin}, the
+        largest total first) and self.isotope_data ({(Z, A) of the target isotope: description
+        of the data used}). The rates are of nuclides made directly by the beam, with no decay
+        (or feeding by the decay of others) and no reactions of the neutrons and other
+        particles set free.
+        """
+        self.isotope_rates, self.isotope_data = {}, {}
+        if not self.isotopes:
+            return
+        E_entry = self.beam_energy_entry / MEV
+        E = (self.beam_energy_mids if self.occupancy is None else self.occupancy.energy) / MEV
+        rows = self._output_position_index()
+        beam = BEAMS[self.beam]
+
+        def per_bin(sigma, density):  # Reactions/s in each output position bin
+            sigma = np.where(E > 0, sigma, 0.0)
+            if self.occupancy is None:
+                path_sigma = sigma * self.dx
+            else:
+                path_sigma = self.occupancy.per_step(sigma, len(self.dx))
+            rate = path_sigma * density * 1e-24 * self.beam_fraction_mids * self.particle_rate
+            return np.bincount(rows, rate, minlength=self.position_bins_total)
+
+        rates, messages = {}, []
+        targets = sorted(
+            {za for m in self.unique_materials() for za, f in m.isotope_fractions.items() if f > 0}
+        )
+        for za in targets:
+            density = np.repeat(
+                self.atom_density_per_region
+                * np.array([m.isotope_fractions.get(za, 0.0) for m in self.materials]),
+                self.position_bins_internal,
+            )
+            production = None
+            for entry in self.nuclear_data:
+                if entry == DROSG:
+                    continue
+                try:
+                    path = find_evaluation(entry, self.beam, za, E_entry)
+                    found = load_isotopes(path) if path else None
+                except NotImplementedError as e:
+                    messages.append(f"isotopes: an evaluation is not used: {e}")
+                    continue
+                if found and not found.elastic_only and found.emax >= E_entry:
+                    production = found
+                    break
+            if production is not None:
+                self.isotope_data[za] = f"{describe_evaluation(path)} ({os.path.basename(path)})"
+                sigmas = production.cross_sections(E)
+                unknown = np.sum(per_bin(production.unbalanced_cross_section(E), density))
+                reacting = np.sum(per_bin(production.nonelastic_cross_section(E), density))
+                if unknown > ISOTOPE_MISSING_WARNING * reacting:
+                    messages.append(
+                        f"isotopes: the evaluation of {beam.description}s on {atom_name(*za)} "
+                        f"({os.path.basename(path)}) does not account for the products of "
+                        f"{unknown / reacting:.0%} of its reactions, so some of its isotope rates "
+                        "are missing or wrong"
+                    )
+            else:
+                reactions = [
+                    (key, r) for key, r in REACTIONS.items()
+                    if r.beam == self.beam and r.target == za and key in self.reactions
+                ]  # fmt: skip
+                if not reactions:
+                    if (self.beam, za) == ("p", (1, 1)):  # Only scattering, below 280 MeV
+                        continue
+                    if cm_energy(self.beam, za, E_entry) >= COULOMB_FRACTION * coulomb_barrier(
+                        beam.Z, beam.A, *za
+                    ):
+                        messages.append(
+                            f"isotopes: no evaluation of {beam.description}s on "
+                            f"{atom_name(*za)} in nuclear_data, so what they make is missing"
+                        )
+                    continue
+                self.isotope_data[za] = "DROSG-2000 v12.01 (neutron-producing reactions only)"
+                messages.append(
+                    f"isotopes: no evaluation of {beam.description}s on {atom_name(*za)} in "
+                    "nuclear_data, so only the built-in neutron-producing reactions are counted "
+                    f"({', '.join(r.label for _, r in reactions)})"
+                )
+                sigmas = {}
+                for key, r in reactions:
+                    nuclide = (*r.residual, 0)
+                    sigmas[nuclide] = sigmas.get(nuclide, 0) + self._production_at(key, E * MEV)[0]
+            for nuclide, sigma in sigmas.items():
+                rates[nuclide] = rates.get(nuclide, 0) + per_bin(sigma, density)
+        for message in messages:
+            self.warnings.append(message)
+            logger.warning(f"{self.name}: warning: {message}")
+        self.isotope_rates = {
+            nuclide: rate
+            for nuclide, rate in sorted(rates.items(), key=lambda item: -np.sum(item[1]))
+            if np.any(rate > 0)
+        }

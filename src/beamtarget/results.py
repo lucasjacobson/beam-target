@@ -6,6 +6,7 @@ import re
 import h5py
 import numpy as np
 
+from .isotopes import nuclide_name
 from .nuclear import BEAMS, atom_name
 from .units import from_internal
 from .version import CODE_URL, get_code_version
@@ -14,17 +15,19 @@ from .version import CODE_URL, get_code_version
 SUMMARY_LINE_LENGTH = 100
 
 # Version of the HDF5 output layout; increase it whenever the layout changes
-HDF5_FORMAT_VERSION = 14
+HDF5_FORMAT_VERSION = 15
 
 
 def _toml_value(value):
-    """Format a string, number, or sequence of numbers as a TOML value. Floats are written to 7
+    """Format a string, number, boolean, or sequence of them as a TOML value. Floats are written to 7
     significant figures and always read back as floats."""
     if isinstance(value, str):
         return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
     if isinstance(value, (list, tuple, np.ndarray)):
         return "[" + ", ".join(_toml_value(v) for v in value) + "]"
-    if isinstance(value, (int, np.integer)) and not isinstance(value, bool):
+    if isinstance(value, (bool, np.bool_)):
+        return "true" if value else "false"
+    if isinstance(value, (int, np.integer)):
         return str(int(value))
     text = f"{float(value):.7g}"
     return text if any(c in text for c in ".enai") else text + ".0"
@@ -174,6 +177,8 @@ class Results:
                 ("angle_bin_width", self.angle_bin_width, "deg"),
                 ("energy_bin_width", width, width_unit),
                 ("stopping_power", self.stopping_power, ""),
+                ("straggling", self.straggling, "of the beam's energy and direction"),
+                ("isotopes", self.isotopes, "whether isotope production is calculated"),
                 ("nuclear_data", self.nuclear_data_given, "libraries, searched in order"),
                 ("nuclear_data_dirs", self.nuclear_data, "where they were found"),
             ]
@@ -215,6 +220,20 @@ class Results:
              "beam current, averaged over each position bin"),
             ("angle_grid", self.angle_grid_out, "deg", "emission angle mesh, from the beam direction"),
         ]  # fmt: skip
+        if self.straggling:
+            sigma, unit = self.in_units(self.beam_energy_sigma_out, "beam_energy")
+            datasets += [
+                ("beam_energy_sigma_mids", sigma, unit,
+                 "standard deviation of the beam's energy over each position bin"),
+                ("beam_angle_sigma_mids", np.degrees(self.beam_angle_sigma_out), "deg",
+                 "standard deviation of the beam's direction in each plane, over each "
+                 "position bin"),
+            ]  # fmt: skip
+        if self.isotope_rates:
+            datasets.append(
+                ("isotope_rates", np.array(list(self.isotope_rates.values())), "atoms/s",
+                 "rate at which each nuclide is made in each position bin")
+            )  # fmt: skip
         for rxn, reaction in self.reactions.items():
             grid, unit = self.in_units(self.neutron_energy_grid[rxn], "neutron_energy")
             datasets.append((f"{name}_energy_grid_{rxn}", grid, unit,
@@ -277,6 +296,11 @@ class Results:
                 )
                 hf[key].attrs["units"] = units
                 hf[key].attrs["description"] = description
+            if self.isotope_rates:
+                hf["isotope_rates"].attrs["dimensions"] = ["nuclide", "position"]
+                hf["isotope_rates"].attrs["nuclides"] = [
+                    nuclide_name(*nuclide) for nuclide in self.isotope_rates
+                ]
             for rxn, reaction in self.reactions.items():
                 hf[f"{name}s_{rxn}"].attrs["dimensions"] = ["position", "angle", "energy"]
                 hf[f"{name}s_{rxn}"].attrs["reaction"] = reaction.label
@@ -394,7 +418,7 @@ class Results:
         ]
         return results
 
-    def get_summary(self, run_info=None, title=True):
+    def get_summary(self, run_info=None, title=True, isotopes=True):
         """Return the key inputs and results as TOML text (readable with tomllib).
 
         Sections: [run] (case name, code version, creation time, any run_info entries, such
@@ -402,7 +426,9 @@ class Results:
         (the BeamTarget arguments, see get_inputs; lists have one value per region in beam
         order) and [results] (see get_results), followed by a [materials.<name>] table for
         each material used (phase, density for a solid, and its atoms or molecules). Units are
-        given in comments. title adds a first comment line saying what the file is. The "="
+        given in comments. With isotope production, an [isotopes] section gives each nuclide's
+        rate (unless isotopes is False) and [isotope_data] where its cross sections come from.
+        title adds a first comment line saying what the file is. The "="
         signs are aligned across all sections, and so are the comments (except after values
         too long for the comment column).
         """
@@ -418,6 +444,14 @@ class Results:
             "inputs": self.get_inputs(),
             "results": self.get_results(),
         }
+        if self.isotope_rates and isotopes:
+            sections["isotopes"] = [
+                (nuclide_name(*nuclide), np.sum(rate), "atoms/s")
+                for nuclide, rate in self.isotope_rates.items()
+            ]
+            sections["isotope_data"] = [
+                (atom_name(*za), text, "") for za, text in self.isotope_data.items()
+            ]
         key_width = max(len(name) for entries in sections.values() for name, _, _ in entries)
         comment_column = key_width + 19  # Room for " = " and a 16-character value
 
