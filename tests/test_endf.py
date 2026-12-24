@@ -782,6 +782,16 @@ def test_isotropic_two_body_channels(unpacked):
     np.testing.assert_allclose(spectrum.sum(axis=0), total / 10, rtol=1e-6)
 
 
+def test_partner_of_an_isotropic_two_body_product():
+    """The recoil of an isotropic (LAW=3) product is isotropic, and so are the nuclei that emit
+    the photons. No file of ENDF/B-VIII.1 has either."""
+    x = ParticleProduction(ENDFB / "helium3s" / "h-003_Li_007.endf", "photon")
+    incident, dists, _ = x._read_partner(None, 802, 3, 0)
+    assert x._recoil_moments((incident, dists), 5.0) == pytest.approx([1.0])
+    cosines = np.array([-1, -0.5, 0, 0.5, 1])
+    assert endf._Recoil(dists[0]).cumulative(cosines) == pytest.approx((1 + cosines) / 2)
+
+
 def test_total_production_is_not_a_reaction():
     """MT=201 (total neutron production) is the sum of the neutron channels; counted as one
     more reaction, it doubled the beam lost to them."""

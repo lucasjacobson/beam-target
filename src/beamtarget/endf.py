@@ -30,7 +30,8 @@ Supported distributions (ENDF-102 section 6.2):
 Photons (LAW=1, or LAW=2 for a capture to one level) can have discrete lines as well as a
 continuum (ND > 0). They come from levels, at fixed energies, so they are mixed between
 incident energies as the evaluation says (INT=1, 2 or 22), and lines are never stretched; they
-are converted to the lab exactly (see ParticleProduction._bin_photons). Of the older form of
+are converted to the lab exactly, and broadened by the motion of the nucleus that emits them
+where it is known (see ParticleProduction._bin_photons and _recoil_speeds). Of the older form of
 photon data (MF=12 to 15), what the two charged-particle files that have it use is read, and
 anything else refused: isotropic photons given by their multiplicities, as discrete lines or
 as the photon of a radiative capture (see ParticleProduction._read_multiplicities).
@@ -89,6 +90,9 @@ CONTINUUM_ANGLE_SHIFT = 0.2
 STEP_SAMPLES = 256
 # Most pieces any one tabulated interval is cut into (a safeguard on the count from step)
 MAX_PIECES_PER_INTERVAL = 4096
+# Highest Legendre order kept of the direction of a nucleus that emits photon lines, and the
+# number of quadrature points it is calculated with
+RECOIL_ORDER, RECOIL_NODES = 30, 64
 
 # Kalbach systematics (ENDF-102 section 6.2.3.2): the factor M of the incident particle.
 # Kalbach gives 1 for p and d and 0 for alpha, and never specified t or 3He; they are taken
@@ -106,6 +110,22 @@ BREAKUP_ENERGY = {(0, 1): 0.0, (1, 1): 0.0, (1, 2): 2.224566, (1, 3): 8.481798,
 # total when their parts are given
 SUMS = {4: range(50, 92), 103: range(600, 650), 104: range(650, 700), 105: range(700, 750),
         106: range(750, 800), 107: range(800, 850)}  # fmt: skip
+# The one particle emitted by the channels that emit one (MT: name), besides photons
+EJECTILES = {
+    mt: name
+    for name, total, levels in (
+        ("neutron", 4, range(50, 92)),
+        ("proton", 103, SUMS[103]),
+        ("deuteron", 104, SUMS[104]),
+        ("triton", 105, SUMS[105]),
+        ("helion", 106, SUMS[106]),
+        ("alpha", 107, SUMS[107]),
+    )
+    for mt in (total, *levels)
+}
+# Photon lines in a lumped channel (MT=5) that only one reaction with one ejectile can make:
+# (beam, target, line [MeV]): ejectile. The 0+ level of 6Li at 3.563 MeV, from 9Be(p,a)
+LUMPED_LINES = {("p", (4, 9), 3.563): "alpha"}
 # Two-body channels to the ground state of the residual nucleus, which emit no photons
 GROUND_STATES = (50, 600, 650, 700, 750, 800)
 # Total production of neutrons, photons, p, d, t, 3He, and alphas (MT=201-207): sums over the
@@ -422,17 +442,23 @@ def _bin_cm_pieces(
 
 
 @numba.njit(cache=True, nogil=True)
-def _bin_photon_lines(out, energies, prob, low, high, rows, width):
+def _bin_photon_lines(out, energies, prob, low, high, rows, width, slowest, fastest):
     """Add photon lines (energies [MeV], probability prob in each angle cell) into out (lab
     angle, lab energy bins of width [MeV] from 0). In cell c, which lies in lab angle bin
     rows[c], a line is spread evenly between low[c] and high[c] times its energy (the Doppler
-    shift is linear in the CM cosine)."""
+    shift is linear in the CM cosine). One broadened by the recoil of its nucleus is spread
+    evenly between slowest[i] and fastest[i] times its energy in the CM (both 1: not
+    broadened), taking the middle of the cell's range."""
     last = out.shape[1] - 1
     for i in range(len(energies)):
         for c in range(len(rows)):
             # A line on a bin edge (to rounding) goes in the bin above
-            a = energies[i] * low[c] / width + 1e-9
-            b = energies[i] * high[c] / width + 1e-9
+            lo, hi = low[c], high[c]
+            if fastest[i] > slowest[i]:
+                middle = (lo + hi) / 2
+                lo, hi = middle * slowest[i], middle * fastest[i]
+            a = energies[i] * lo / width + 1e-9
+            b = energies[i] * hi / width + 1e-9
             k0, k1 = int(a), int(b)
             if k0 == k1:
                 out[rows[c], min(k0, last)] += prob[i, c]
@@ -575,6 +601,7 @@ class _Channel:
         self.distributions = distributions
         self.unit_base = unit_base
         self.q = q  # QI [MeV], for two-body channels
+        self.partner = None  # For photons: the channel's LAW=2 (incident, distributions)
 
     def production(self, E):
         """Production cross section [b] at incident energy E [MeV]."""
@@ -709,7 +736,8 @@ class ParticleProduction:
         head = r.cont()
         lct, nk = int(head[3]), int(head[4])
         channels = []
-        # The section's two-body product, for a LAW=4 recoil: its law, and where its data start
+        # The section's two-body product, for a LAW=4 recoil and the photons: its law, and where
+        # its data start
         partner_law, two_body_at = None, None
         for _ in range(nk):
             c, yield_ = r.tab1()
@@ -730,10 +758,6 @@ class ParticleProduction:
             elif law == 2:
                 incident, dists, unit_base = self._read_law2(r, mt)
                 frame = "cm"  # LAW=2 is always in the center-of-mass frame
-            elif law == 4 and two_body_at is not None:  # No data of its own
-                incident, dists, unit_base = self._read_partner(r, mt, partner_law, two_body_at)
-                dists = [_Recoil(d) for d in dists]
-                law, frame = 2, "cm"  # From here on, a two-body product like any other
             elif law == 3:  # Two-body and isotropic (no data): LAW=2 with no Legendre terms
                 incident, dists, unit_base = self._isotropic()
                 law, frame = 2, "cm"
@@ -744,6 +768,10 @@ class ParticleProduction:
                 masses = (BEAMS[self.beam].mass, nuclear_mass(*self.target))
                 channels.append(_PhaseSpaceChannel(mt, xs, yield_, bodies, masses, self.mass, qi))
                 continue
+            elif law == 4 and two_body_at is not None:  # No data of its own
+                incident, dists, unit_base = self._read_partner(r, mt, partner_law, two_body_at)
+                dists = [_Recoil(d) for d in dists]
+                law, frame = 2, "cm"  # From here on, a two-body product like any other
             elif law == 7:
                 incident, dists, unit_base = self._read_law7(r, mt)
                 frame = "lab"
@@ -753,6 +781,10 @@ class ParticleProduction:
                     "3, 4 (with its two-body partner), 6 and 7 are supported"
                 )
             channels.append(_Channel(mt, law, xs, yield_, frame, incident, dists, unit_base, q=qi))
+        if self.particle.name == "photon" and mt in EJECTILES and two_body_at is not None:
+            incident, dists, _ = self._read_partner(r, mt, partner_law, two_body_at)
+            for channel in channels:
+                channel.partner = (incident, dists)
         return channels
 
     @staticmethod
@@ -800,6 +832,9 @@ class ParticleProduction:
         if count > 1:
             r.tab1()  # The sum of the photons that follow
         channels = []
+        partner = None
+        if mt in EJECTILES and (6, mt) in sections:
+            partner = self._two_body_partner(mt, sections[(6, mt)])
         for _ in range(count):
             c, yield_ = r.tab1()
             energy, primary, kind = c[0] / 1e6, int(c[2]) == 2, int(c[3])
@@ -813,7 +848,19 @@ class ParticleProduction:
             else:
                 refuse("are neither discrete lines nor the one photon of a radiative capture")
             channels.append(_Channel(mt, law, xs, yield_, "cm", incident, [dist], False, q=qi))
+            channels[-1].partner = partner
         return channels
+
+    def _two_body_partner(self, mt, lines):
+        """The (incident energies, distributions) of the LAW=2 or 3 product of an MF=6 section,
+        or None if it has none."""
+        r = _Records(lines)
+        for _ in range(int(r.cont()[4])):
+            c, _ = r.tab1()
+            if int(c[3]) in (2, 3):
+                return self._read_partner(r, mt, int(c[3]), r.i)[:2]
+            self._skip_law(r, int(c[3]), mt)
+        return None
 
     @staticmethod
     def _one_peak(sections, mt):
@@ -1029,6 +1076,62 @@ class ParticleProduction:
         beta = p1 / (E + m1 + m2)
         return beta, 1 / np.sqrt(1 - beta**2)
 
+    def _recoil_speeds(self, channel, lines, E):
+        """Speed (v/c, in the center of mass) of the nucleus that emits each photon line of a
+        channel at beam energy E [MeV]; 0 where it is not known, or below its threshold.
+
+        It is known for a channel that emits one particle (EJECTILES), by two-body kinematics.
+        In a channel for one level (LAW=2), the residual nucleus is in that level; in one that
+        sums the levels, it is taken to be in the lowest that can emit the line, at the line's
+        own energy (exact for a line to the ground state, a little fast for a cascade).
+        """
+        speeds = np.zeros(len(lines.energies))
+        if channel.frame != "cm":
+            return speeds
+        m1, m2 = BEAMS[self.beam].mass, nuclear_mass(*self.target)
+        s = (m1 + m2) ** 2 + 2 * m2 * E
+        for i, line in enumerate(lines.energies):
+            name = EJECTILES.get(channel.mt)
+            if channel.mt == 5:
+                for (beam, target, energy), ejectile in LUMPED_LINES.items():
+                    if (beam, target) == (self.beam, self.target) and abs(line - energy) < 0.01:
+                        name = ejectile
+            if name is None:
+                continue
+            ejectile = PARTICLES[name]
+            m3 = ejectile.mass
+            if channel.partner is not None:
+                m4 = m1 + m2 - m3 - channel.q
+            else:
+                Z = BEAMS[self.beam].Z + self.target[0] - ejectile.Z
+                A = BEAMS[self.beam].A + self.target[1] - ejectile.A
+                m4 = nuclear_mass(Z, A) + line
+            if s > (m3 + m4) ** 2:
+                p = np.sqrt((s - (m3 + m4) ** 2) * (s - (m3 - m4) ** 2) / (4 * s))
+                speeds[i] = p / np.hypot(p, m4)
+        return speeds
+
+    @staticmethod
+    def _recoil_moments(partner, E):
+        """Legendre moments a_l (a_0 = 1) of the CM direction of the nucleus left by a two-body
+        channel at E [MeV], opposite its ejectile, whose LAW=2 data are partner: just a_0 if
+        partner is None (isotropic)."""
+        if partner is None:
+            return np.ones(1)
+        incident, dists = partner
+        k = int(np.clip(np.searchsorted(incident, E, side="right") - 1, 0, len(incident) - 1))
+        k1 = min(k + 1, len(incident) - 1)
+        t = np.clip((E - incident[k]) / (incident[k1] - incident[k]), 0, 1) if k1 > k else 0.0
+        x, weights = np.polynomial.legendre.leggauss(RECOIL_NODES)
+        F = (1 - t) * dists[k].cumulative(x) + t * dists[k1].cumulative(x)
+        moments = [1.0]
+        for order in range(1, RECOIL_ORDER + 1):  # By parts: P_l(1) minus the integral of P_l' F
+            slope = np.polynomial.legendre.Legendre.basis(order).deriv()(x)
+            moments.append((-1) ** order * (1 - np.sum(weights * slope * F)))
+        moments = np.array(moments)
+        used = np.flatnonzero(np.abs(moments) > 1e-6)[-1]
+        return moments[: used + 1]
+
     @property
     def has_two_body(self):
         """Whether any channel is two-body (LAW=2 or 3: discrete levels; law is 2 for both)."""
@@ -1095,6 +1198,16 @@ class ParticleProduction:
                 w = sigma * weight
                 if channel.law == 7:
                     out += self._bin_lab_table(dist, scale, w, grid, cache)
+                elif self.particle.name == "photon":
+                    recoil = None
+                    if dist.lines is not None:
+                        recoil = (
+                            self._recoil_speeds(channel, dist.lines, E),
+                            self._recoil_moments(channel.partner, E),
+                        )
+                    out += self._bin_photons(
+                        dist, scale, w, channel.frame, beta, gamma, num_cm_angles, grid, recoil
+                    )
                 else:
                     out += self._bin_continuum(
                         dist,
@@ -1229,8 +1342,6 @@ class ParticleProduction:
         the outgoing-energy density) and the piece's angular probability. The other cells,
         most of them, are binned from the piece as it is.
         """
-        if self.particle.name == "photon":
-            return self._bin_photons(dist, scale, w, frame, beta, gamma, len(mu_mid), grid)
         energies, f0 = dist.energies * scale, dist.f0 / scale
         Eb, p, index, lo, hi = _energy_points(energies, f0, dist.lep, max_step, bounds=True)
         if len(Eb) == 0:
@@ -1260,7 +1371,7 @@ class ParticleProduction:
         return out
 
     @staticmethod
-    def _bin_photons(dist, scale, w, frame, beta, gamma, num_cells, grid):
+    def _bin_photons(dist, scale, w, frame, beta, gamma, num_cells, grid, recoil=None):
         """Bin a LAW=1 photon distribution (weight w [b]) into the lab bins, exactly but for the
         width of the angle cells.
 
@@ -1271,6 +1382,19 @@ class ParticleProduction:
         In each, the continuum, with its energies multiplied by the Doppler factor
         gamma (1 + beta mu) at the middle of the cell, is integrated exactly over the energy
         bins, and the lines are spread over the range of that factor (see _bin_photon_lines).
+
+        recoil is (speeds, moments): the CM speed of the nucleus that emits each line (see
+        _recoil_speeds) and the Legendre moments a_l of its direction (see _recoil_moments).
+        The nucleus is taken to emit isotropically in its own frame, before it slows down. A
+        line at E0 then reaches the CM direction mu_g with E' = E0 / (g (1 - b c)), b and g
+        being the nucleus's speed and Lorentz factor and c the cosine between the two
+        directions. The aberration, (E'/E0)^2, and dc/dE' multiply to a constant, and averaging
+        the nucleus's direction around the photon's (the addition theorem) leaves
+
+            f(E', mu_g) = 1 / (2 g b E0) sum_l (2l+1)/2 a_l P_l(c(E')) P_l(mu_g)
+
+        from E0 g (1 - b) to E0 g (1 + b): an even spread if the nuclei leave isotropically,
+        and otherwise a continuum with Legendre coefficients, binned like any other.
         """
         angle_edges, energy_edges, width, shape = grid
         if frame == "lab":
@@ -1300,28 +1424,49 @@ class ParticleProduction:
 
         out = np.zeros(shape)
         total = 0.0
-        if len(dist.energies) > 1:
-            cells = in_cells(dist)
-            n = len(dist.energies)
+
+        def add_continuum(part, scale):
+            cells = in_cells(part)
+            n = len(part.energies)
             doppler = gamma * (1 + beta * (mu[:-1] + mu[1:]) / 2) * scale
             spectra = _integrals_over_bins_all(
-                (doppler[:, None] * dist.energies[None, :]).ravel(),
+                (doppler[:, None] * part.energies[None, :]).ravel(),
                 (cells.T / doppler[:, None]).ravel(),
                 np.arange(len(rows) + 1, dtype=np.int64) * n,
-                np.full(len(rows), dist.lep == 1),
+                np.full(len(rows), part.lep == 1),
                 1.0,
                 energy_edges,
             )
             # Differences of running sums leave rounding errors (either sign) in empty bins
             np.add.at(out, rows, np.clip(spectra, 0, None))
+
+        if len(dist.energies) > 1:
+            add_continuum(dist, scale)
             f0, step = dist.f0, np.diff(dist.energies)
             total += np.sum((f0[:-1] if dist.lep == 1 else (f0[:-1] + f0[1:]) / 2) * step)
         if dist.lines is not None:
+            lines, moments = dist.lines, np.ones(1)
+            b = np.zeros(len(lines.energies))
+            if recoil is not None:
+                b, moments = recoil
+            g = 1 / np.sqrt(1 - b**2)
+            prob = in_cells(lines)
+            if len(moments) > 1:  # The nuclei do not leave isotropically
+                for i in np.flatnonzero(b > 0):
+                    # At energies E' evenly spaced (c is close to linear in E')
+                    even = np.linspace(-1, 1, 1 + 16 * len(moments))
+                    energies = lines.energies[i] * g[i] * (1 + b[i] * even)
+                    cosine = (1 - lines.energies[i] / (g[i] * energies)) / b[i]
+                    legendre = np.polynomial.legendre.legvander(cosine, len(moments) - 1) * moments
+                    f = legendre * lines.f0[i] / (2 * g[i] * b[i] * lines.energies[i])
+                    add_continuum(_Continuum(energies, f[:, 0], 2, "legendre", f[:, 1:]), 1.0)
+                    prob[i] = 0
             shift = gamma * (1 + beta * mu)
             _bin_photon_lines(
-                out, dist.lines.energies, in_cells(dist.lines), shift[1:], shift[:-1], rows, width
-            )
-            total += np.sum(dist.lines.f0)
+                out, lines.energies, prob, shift[1:], shift[:-1], rows, width,
+                g * (1 - b), g * (1 + b),
+            )  # fmt: skip
+            total += np.sum(lines.f0)
         return out * (w / total) if total > 0 else out
 
     def _bin_lab_table(self, dist, scale, w, grid, cache=None):
@@ -1400,7 +1545,8 @@ class ParticleProduction:
             for _, dist, scale in channel.mixture(E):
                 Eb = dist.top * scale
                 if getattr(dist, "lines", None) is not None:
-                    Eb = max(Eb, dist.lines.energies.max())
+                    b = self._recoil_speeds(channel, dist.lines, E)
+                    Eb = max(Eb, np.max(dist.lines.energies * np.sqrt((1 + b) / (1 - b))))
                 if channel.frame == "lab":
                     top = max(top, Eb)
                 else:

@@ -157,7 +157,7 @@ def _bins(s, sampled):
 
 def test_photon_source(tmp_path):
     """Photons of 18 MeV protons on beryllium: OpenMC samples photons, with the energies of the
-    3.56 MeV line of 6Li, Doppler shifted with the emission angle."""
+    3.56 MeV line of 6Li, Doppler shifted and broadened."""
     s = make_source(
         beam="proton", particle="photon", beam_energy_entry=18000.0, length=[0.2],
         material=Material("Be", "solid", atoms={"Be": 1}, density=1.848), pressure=[None],
@@ -171,10 +171,10 @@ def test_photon_source(tmp_path):
     ((rxn, photons),) = s.neutrons.items()
     by_angle = photons.sum(axis=0)
     assert_counts_match(np.bincount(j.astype(int), minlength=18), by_angle.sum(axis=1), "angles")
-    lines = slice(340, 380)  # 3.4 to 3.8 MeV: all but about 1e-5 of the photons
+    lines = slice(330, 390)  # 3.3 to 3.9 MeV: all but about 1e-5 of the photons
     assert by_angle[:, lines].sum() > 0.9999 * by_angle.sum()
     for k in (0, 9, 17):
-        counts, _ = np.histogram(E[j == k], s.neutron_energy_grid[rxn][340:381])
+        counts, _ = np.histogram(E[j == k], s.neutron_energy_grid[rxn][330:391])
         assert_counts_match(counts, by_angle[k, lines], f"energies in angle bin {k}")
 
 

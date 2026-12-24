@@ -3,6 +3,7 @@
 import h5py
 import numpy as np
 import pytest
+from conftest import assert_counts_match
 from regression_cases import BE, C12, LI7, LIBRARIES, W184, unpacked_library
 
 from beamtarget import BeamTarget, Region, endf, load_input, openmc_source, run_case
@@ -19,6 +20,7 @@ LIB_BE = str(LIBRARIES / ENDFB)  # Its beryllium files are not compressed
 # The two evaluations with photons in MF=12 to 15
 HE3_LI7 = LIBRARIES / ENDFB / "helium3s" / "h-003_Li_007.endf"
 P_T = LIBRARIES / ENDFB / "protons" / "p-001_H_003.endf"
+BE9 = LIBRARIES / ENDFB / "protons" / "p-004_Be_009.endf"
 
 # MCNP 6.3 with the same evaluation (its .32h data): photons created by proton reactions
 # ("tabular sampling") per 30 MeV proton in thick 12C, with a 1.3% statistical error
@@ -327,21 +329,87 @@ def test_first_evaluation_with_the_particle_is_used(library, tmp_path):
 
 
 def test_photon_lines_from_multiplicities():
-    """3He + 7Li -> 4He + 6Li*(3.56 MeV): one 3.562 MeV photon per reaction (MF=12, LF=2),
-    isotropic and shifted by the motion of the center of mass."""
+    """3He + 7Li -> 4He + 6Li*(3.56 MeV): one 3.562 MeV photon per reaction (MF=12, LF=2)."""
     x = ParticleProduction(HE3_LI7, "photon")
     (channel,) = x.channels
-    assert channel.mt == 802
+    assert channel.mt == 802 and channel.partner is not None
+    assert list(channel.distributions[0].lines.energies) == [3.562]
     assert x.production_cross_section(15.0) == pytest.approx(channel.xs(15e6)[0], rel=1e-12)
-    edges = np.arange(0.0, 4.0001, 0.005)  # Lines are binned from 0, as every case does
-    out, total = x.lab_spectrum(15.0, np.linspace(0, 180, 181), edges)
-    assert out.sum() == pytest.approx(total, rel=1e-12)
-    beta, gamma = x._boost(15.0)
-    mids = (edges[1:] + edges[:-1]) / 2
-    for row, cosine in ((0, 1.0), (90, np.cos(np.radians(90.5))), (179, -1.0)):
-        expected = 3.562 / (gamma * (1 - beta * cosine))
-        assert np.average(mids, weights=out[row]) == pytest.approx(expected, abs=0.005)
     assert ParticleProduction(HE3_LI7, "alpha").channels  # Read as before
+
+
+def simulated_decays(beam, target, ejectile, m4, line, E, cosines, rng):
+    """Lab angles [deg] and energies [MeV] of photons (line [MeV]) emitted isotropically by
+    nuclei of mass m4 [MeV] moving opposite ejectiles at the given CM cosines."""
+    n = len(cosines)
+    m1, m2, m3 = nuclear_mass(*beam), nuclear_mass(*target), nuclear_mass(*ejectile)
+    s = (m1 + m2) ** 2 + 2 * m2 * E
+    p = np.sqrt((s - (m3 + m4) ** 2) * (s - (m3 - m4) ** 2) / (4 * s))
+    b, g = p / np.hypot(p, m4), np.hypot(p, m4) / m4
+
+    def directions(z):
+        phi, r = 2 * np.pi * rng.random(n), np.sqrt(1 - z**2)
+        return np.stack((r * np.cos(phi), r * np.sin(phi), z))
+
+    v = directions(-cosines)
+    k = line * directions(2 * rng.random(n) - 1)  # Momentum, in the frame of the nucleus
+    along = np.sum(k * v, axis=0)
+    k_z = k[2] + v[2] * ((g - 1) * along + g * b * line)  # In the CM
+    energy = g * (line + b * along)
+    beta = np.sqrt(E * (E + 2 * m1)) / (E + m1 + m2)
+    gamma = 1 / np.sqrt(1 - beta**2)
+    lab = gamma * (energy + beta * k_z)
+    return np.degrees(np.arccos(np.clip(gamma * (k_z + beta * energy) / lab, -1, 1))), lab
+
+
+@pytest.mark.parametrize("reaction", ["9Be(p,a)6Li*", "7Li(h,a)6Li*"])
+def test_lines_are_broadened_by_the_recoil(reaction):
+    """The 3.56 MeV line of 6Li* in flight, against a simulation of its decay: isotropic nuclei
+    (the lumped channel of p + 9Be), and nuclei with the angular distribution of the 4He."""
+    rng, n = np.random.default_rng(1), 2_000_000
+    if reaction == "9Be(p,a)6Li*":
+        x, E, beam, target = ParticleProduction(BE9, "photon"), 16.0, (1, 1), (4, 9)
+        line = 3.5629
+        m4 = nuclear_mass(3, 6) + line
+        cosines = 2 * rng.random(n) - 1
+    else:
+        x, E, beam, target = ParticleProduction(HE3_LI7, "photon"), 15.0, (2, 3), (3, 7)
+        line, (channel,) = 3.562, x.channels
+        m4 = nuclear_mass(*beam) + nuclear_mass(*target) - nuclear_mass(2, 4) - channel.q
+        incident, dists = channel.partner
+        k = np.searchsorted(incident, E, side="right") - 1
+        t = (E - incident[k]) / (incident[k + 1] - incident[k])
+        grid = np.linspace(-1, 1, 20001)
+        F = (1 - t) * dists[k].cumulative(grid) + t * dists[k + 1].cumulative(grid)
+        cosines = np.interp(rng.random(n), F, grid)
+    theta, energy = simulated_decays(beam, target, (2, 4), m4, line, E, cosines, rng)
+    angles, edges = np.linspace(0, 180, 19), np.arange(0, 4.0001, 0.02)
+    out, total = x.lab_spectrum(E, angles, edges)
+    # Between 3.2 and 3.96 MeV: p + 9Be has a faint continuum too, about 1e-4 of the photons
+    lines = slice(160, 198)
+    counts, _, _ = np.histogram2d(theta, energy, (angles, edges[160:199]))
+    assert counts.sum() == n
+    assert out[:, lines].sum() == pytest.approx(total, rel=3e-4)
+    assert_counts_match(counts, out[:, lines], reaction)
+    assert x.max_lab_energy(E) >= energy.max()
+
+
+def test_recoil_is_only_used_where_it_is_known():
+    """No broadening in a lumped channel but for the line known to come from one reaction, in a
+    channel that emits several particles, or below the threshold of the level."""
+    x = ParticleProduction(BE9, "photon")
+    lines = _Continuum(np.array([3.5629, 2.0]), np.ones(2), 1, "isotropic", np.zeros((2, 0)))
+
+    def speeds(mt, E, frame="cm"):
+        channel = _Channel(mt, 1, None, None, frame, None, None, False)
+        return x._recoil_speeds(channel, lines, E)
+
+    assert speeds(5, 18.0)[0] == pytest.approx(0.0458, abs=1e-4) and speeds(5, 18.0)[1] == 0
+    assert np.all(speeds(28, 18.0) == 0)  # (p,np)
+    assert np.all(speeds(107, 18.0, "lab") == 0)
+    fast, faster = speeds(107, 18.0)  # A lower level leaves the nucleus faster
+    assert 0 < fast < faster
+    assert speeds(107, 1.5)[0] == 0 and speeds(107, 1.5)[1] > 0
 
 
 @pytest.mark.parametrize("E", [0.1, 5.0, 20.0])

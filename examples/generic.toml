@@ -218,7 +218,7 @@ regions           = [
 ]
 
 # The photons the same target emits instead of its neutrons (one kind of particle per case; the
-# beam is the same): mostly the 3.56 MeV line of 6Li from 9Be(p,a), Doppler shifted. "proton",
+# beam is the same): mostly the 3.56 MeV line of 6Li from 9Be(p,a), Doppler broadened. "proton",
 # "deuteron", "triton", "helion", and "alpha" work the same way; all need evaluated data.
 [cases.p_Be_photons]
 beam              = "proton"

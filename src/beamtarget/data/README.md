@@ -446,10 +446,20 @@ production: every channel of the beam's reactions that lists it, merged into one
   20 MeV); others are refused, with a warning. The T(p,γ)⁴He photon gets its energy from the
   kinematics and Q value, as the file's spectrum is 1.2 MeV too high for 20 MeV protons. It is
   isotropic in the center of mass, as the file gives it; the real one is not.
-- **Doppler broadening** by the emitting nucleus's own recoil in the center of mass is left out,
-  since the evaluations give photons without it. For a level that decays in flight it can exceed
-  the shift that is included: the 3.56 MeV line of ⁶Li would spread over up to ±0.16 MeV in
-  ⁹Be(p,α) with 18 MeV protons, and ±0.19 MeV in ⁷Li(³He,α) with 15 MeV ³He.
+- **Doppler broadening.** The evaluations give photon lines as if the nucleus that emits them stood
+  still in the center of mass. Its recoil is added where the reaction is known: in channels that
+  emit one particle, from (b,n) to (b,α), and for the 3.56 MeV line of ⁶Li in p + ⁹Be, which is in
+  a lumped channel but can only come from ⁹Be(p,α). That line spreads over ±0.16 MeV for 18 MeV
+  protons. The nucleus's direction follows the angular distribution of the other particle if the
+  evaluation gives the level its own two-body channel, and is isotropic otherwise. In a channel
+  that sums the levels, the nucleus is taken to be in the lowest level that can emit the line,
+  which makes it slightly too fast in a cascade. Yields do not change. Other lines (from lumped
+  channels and from reactions that emit several particles, such as (p,np)) are only shifted, by
+  the motion of the center of mass.
+- **Decay in flight** is assumed for the shift and the broadening. It holds for the levels of light
+  nuclei that live much less than about 1 ps (such as 3.56 MeV in ⁶Li and 4.44 MeV in ¹²C). A
+  nucleus that lives longer (such as ¹⁶O at 6.13 MeV, 27 ps) slows down or stops in a solid
+  first, and its line is really narrower and less shifted than given here.
 - **Light ions** include the undetected partner of a two-body channel (LAW=4), going the
   opposite way, and all the particles of a phase-space breakup (LAW=6), such as the protons of
   D(p,np)H.
