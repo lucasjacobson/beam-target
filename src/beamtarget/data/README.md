@@ -473,9 +473,18 @@ Particles created per proton stopping in a thick target, against MCNP 6.3 with t
 | | triton | 6.09 × 10⁻⁵ | 6.83 × 10⁻⁵ ± 16% | 0.89 |
 | | alpha | 2.667 × 10⁻² | 2.669 × 10⁻² ± 0.8% | 1.00 |
 
-The proton difference for ⁹Be is not explained: the proton production cross section agrees with
-that in MCNP's own data table to four digits from 5 to 25 MeV. Helions were not compared, and no
-photon or light-ion result has been compared with measurements.
+The proton difference for ⁹Be comes from how MCNP 6.3 samples reactions, not from the data or
+this code: MCNP's own data table, folded with the beam's slowing down, gives 7.778 × 10⁻³. The
+evaluation has one lumped channel that emits protons (MT=5) and six that emit only a neutron
+(MT=50-55). In thin foils MCNP never samples the six as reactions of their own; it samples MT=5 in
+their place, with the cross section σ_non-elastic (1 − σ_absorption / σ_total), where the
+absorption is the sum of the six, instead of σ_MT5 (0.546 b instead of 0.503 b at 18 MeV). That
+rule, inferred from the runs and not from MCNP's source, gives MCNP's protons within its errors in
+foils at nine energies from 3 to 18 MeV, and 8.545 × 10⁻³ in the thick target. ¹²C has only MT=5,
+and agrees. Other evaluations that mix MT=5 with neutron-only levels may show the same in MCNP; only
+⁹Be was tested.
+
+Helions were not compared, and no photon or light-ion result has been compared with measurements.
 
 ### Choosing data
 

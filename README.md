@@ -153,7 +153,7 @@ including:
   neutrons.
 - **Photons and light ions:** the photons, protons, deuterons, tritons, and alphas created in
   thick targets are compared with MCNP 6.3's from the same data. They agree, except
-  that MCNP makes 10% more protons in 18 MeV p + ⁹Be, which is unexplained (see the
+  that MCNP makes 10% more protons in 18 MeV p + ⁹Be than its own data give (see the
   [data README](src/beamtarget/data/README.md#photons-and-light-ions)).
 - **Reference results:** yields for D/T gas targets are pinned, so that any change in them is
   deliberate.
