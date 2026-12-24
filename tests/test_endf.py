@@ -14,6 +14,7 @@ from regression_cases import unpacked_library
 from beamtarget import BeamTarget, Material, Region, endf, load_input
 from beamtarget.endf import (
     ParticleProduction,
+    Tabulated,
     _number,
     _parse_name,
     choose_variant,
@@ -855,3 +856,18 @@ def test_unsupported_evaluation_is_skipped_with_a_warning(tmp_path):
     assert list(s.reactions) == ["p9Be_xn"]
     assert any("no data is used" in w for w in s.warnings)
     assert any("D(p,np)H is open but not modeled" in w for w in s.warnings)
+
+
+def test_charged_particle_interpolation():
+    """INT=6 is exact for a Coulomb penetrability, (A / E) exp(-B / sqrt(E)), where linear
+    interpolation is far off, and is linear next to a point of zero."""
+    E = np.array([1e4, 2e4, 5e4, 1e5])
+    sigma = 3e5 / E * np.exp(-2000 / np.sqrt(E))
+    x = np.array([1e4, 1.3e4, 2e4, 4e4, 7e4, 1e5])
+    expected = 3e5 / x * np.exp(-2000 / np.sqrt(x))
+    assert Tabulated(E, sigma, [4], [6])(x) == pytest.approx(expected, rel=1e-12)
+    assert Tabulated(E, sigma, [4], [2])(x)[1] > 1.5 * expected[1]
+    assert Tabulated([1e4, 2e4], [0, 1], [2], [6])(1.5e4) == pytest.approx(0.5)
+    # Regions: INT=6 up to the third point, then linear
+    mixed = Tabulated(E, sigma, [3, 4], [6, 2])(x)
+    assert mixed[:4] == pytest.approx(expected[:4], rel=1e-12) and mixed[4] > 1.01 * expected[4]

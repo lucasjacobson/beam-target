@@ -201,7 +201,12 @@ class _Records:
 
 class Tabulated:
     """A TAB1 function y(x) with ENDF interpolation codes (1 histogram, 2 linear-linear,
-    3 linear-log, 4 log-linear, 5 log-log); zero outside the tabulated range."""
+    3 linear-log, 4 log-linear, 5 log-log, 6 charged-particle); zero outside the tabulated range.
+
+    Code 6 follows the penetrability of the Coulomb barrier at low energies: y = (A / x)
+    exp(-B / sqrt(x)), with A and B from the two points around x (ENDF-102 section 0.6.2, for
+    a reaction without a threshold, as are all that use it in ENDF/B-VIII.1 and FENDL-3.2c). Where a
+    point is zero it is linear, as are codes 4 and 5."""
 
     def __init__(self, x, y, breaks, codes):
         self.x = np.array(x, dtype=float)
@@ -229,6 +234,11 @@ class Tabulated:
             res = np.where(code == 3, y0 + logx * (y1 - y0), res)
             res = np.where((code == 4) & (y0 > 0) & (y1 > 0), y0 * (y1 / y0) ** t, res)
             res = np.where((code == 5) & (y0 > 0) & (y1 > 0), y0 * (y1 / y0) ** logx, res)
+            if 6 in self.codes:
+                s, s0, s1 = 1 / np.sqrt(x), 1 / np.sqrt(x0), 1 / np.sqrt(x1)
+                gamow = y0 * x0 / x * (y1 * x1 / (y0 * x0)) ** ((s0 - s) / (s0 - s1))
+                fits = (code == 6) & (y0 > 0) & (y1 > 0) & (x0 > 0) & (x1 > x0)
+                res = np.where(fits, gamow, res)
         res = np.where(x == self.x[-1], self.y[-1], res)
         out[inside] = res[inside]
         return out

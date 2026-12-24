@@ -235,6 +235,21 @@ Electronic stopping per atom, deuterons in hydrogen gas:
 | 20–100 keV | 0.97–1.00 |
 | 150–400 keV | 0.965–0.985 |
 
+MCNP 6.3's stopping power (print table 85) for deuterons in D/T gas is much lower than both, so
+its beams go deeper and make more neutrons:
+
+| Deuteron energy | MCNP / ICRU 49 | MCNP / SRIM |
+|---|---|---|
+| 5–20 keV | 0.99–1.00 | 1.00–1.02 |
+| 50 keV | 0.90 | 0.90 |
+| 100 keV | 0.80 | 0.80 |
+| 150–300 keV | 0.76–0.78 | 0.78–0.81 |
+| 500 keV | 0.85 | 0.88 |
+| 1 MeV | 0.94 | 0.94 |
+
+ICRU 49 and SRIM both rest on measurements in hydrogen and agree with each other, so MCNP's is
+probably the one in error.
+
 SRIM is 2–3.5% lower than ICRU 49 where the beam enters a D/T gas target. Neutron yields of
 the cases in `examples/generic.toml` with `"icru49"`, relative to `"srim"`:
 
@@ -488,8 +503,13 @@ Particles created per proton stopping in a thick target, against MCNP 6.3 with t
 | ⁹Be, 18 MeV, ENDF/B-VII.0 | photon | 2.625 × 10⁻⁴ | 2.654 × 10⁻⁴ ± 4.8% | 0.99 |
 | | proton | 7.778 × 10⁻³ | 8.579 × 10⁻³ ± 0.9% | **0.91** |
 | | deuteron | 4.191 × 10⁻³ | 4.131 × 10⁻³ ± 2.1% | 1.01 |
-| | triton | 6.09 × 10⁻⁵ | 6.83 × 10⁻⁵ ± 16% | 0.89 |
+| | triton | 6.09 × 10⁻⁵ | 6.06 × 10⁻⁵ ± 1.4% | 1.00 |
 | | alpha | 2.667 × 10⁻² | 2.669 × 10⁻² ± 0.8% | 1.00 |
+| ⁷Li, 7 MeV, FENDL-3.2c | neutron | 1.613 × 10⁻³ | 1.585 × 10⁻³ ± 1.8% | 1.02 |
+| | proton | 8.17 × 10⁻⁴ | 8.03 × 10⁻⁴ ± 2.5% | 1.02 |
+| | alpha | 5.50 × 10⁻⁴ | 5.62 × 10⁻⁴ ± 3.0% | 0.98 |
+| ¹⁴N (0.8 g/cm³), 30 MeV, FENDL-3.2c | helion | 1.482 × 10⁻⁴ | 1.520 × 10⁻⁴ ± 2.5% | 0.98 |
+| ⁶Li, 2.4 MeV, ENDF/B-VII.0 | helion | 1.441 × 10⁻⁴ | 1.568 × 10⁻⁴ ± 1.9% | 0.92 |
 
 The proton difference for ⁹Be comes from how MCNP 6.3 samples reactions, not from the data or
 this code: MCNP's own data table, folded with the beam's slowing down, gives 7.778 × 10⁻³. The
@@ -498,11 +518,21 @@ evaluation has one lumped channel that emits protons (MT=5) and six that emit on
 their place, with the cross section σ_non-elastic (1 − σ_absorption / σ_total), where the
 absorption is the sum of the six, instead of σ_MT5 (0.546 b instead of 0.503 b at 18 MeV). That
 rule, inferred from the runs and not from MCNP's source, gives MCNP's protons within its errors in
-foils at nine energies from 3 to 18 MeV, and 8.545 × 10⁻³ in the thick target. ¹²C has only MT=5,
-and agrees. Other evaluations that mix MT=5 with neutron-only levels may show the same in MCNP; only
-⁹Be was tested.
+foils at nine energies from 3 to 18 MeV, and 8.545 × 10⁻³ in the thick target. It holds only for the
+protons, the beam's own kind of particle: the deuterons, tritons, and alphas of the same MT=5
+agree with this code, so MCNP must take their numbers from the production cross sections instead.
+Nor is it general. ¹²C has only MT=5, and agrees; p + ⁷Li in FENDL-3.2c mixes MT=5 with a neutron-only
+level (MT=50) as ⁹Be does, and its protons agree too, where the rule would give about twice as many.
+Only these two mix the channels at one energy in MCNP's tables for protons, deuterons, and alphas:
+all of ENDF/B-VII.0's and FENDL-3.2c's were checked, and 60 of TENDL-2021's for each beam. (Some
+TENDL-2025 files do too.)
 
-Helions were not compared, and no photon or light-ion result has been compared with measurements.
+The helions of ⁶Li differ partly because of the stopping power: MCNP's for protons in lithium is 4%
+lower at 1.5-2.4 MeV, and with it this code gives 1.494 × 10⁻⁴. The remaining 5% (2.5 standard
+deviations) is not explained; the cross sections are the same.
+
+MCNP cannot check two of the sources: its tables for p + T hold no photons, and there is none for
+³He + ⁷Li. No photon or light-ion result has been compared with measurements.
 
 ### Choosing data
 

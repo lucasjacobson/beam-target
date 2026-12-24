@@ -20,9 +20,6 @@ What the code leaves out on purpose is described under
       such as deuterons on uranium. The code only warns now.
 - [ ] Look for a way to keep more of the correlation between position, angle, and energy in MCNP,
       such as one SDEF card per region. A single card averages energy and angle over position.
-- [ ] Use ENDF's interpolation for charged particles (INT=6), which is read as linear. Six files of
-      ENDF/B-VIII.1 and FENDL-3.2c have it, all below 0.3 MeV (such as d + ⁶Li and d + T): there a
-      cross section integrated over that range is up to 15% too high, and single values more.
 
 ## Photons and light ions
 
@@ -30,12 +27,8 @@ Checks:
 
 - [ ] Compare photon yields with measurements, starting with thick-target yields for protons on
       ⁹Be or ¹²C. No photon or light-ion result has been compared with measurements yet.
-- [ ] Compare the p + T capture photon and the ³He + ⁷Li 3.562 MeV line with MCNP. They have only
-      been checked against the files' cross sections and the kinematics.
-- [ ] Compare helion (³He) sources with MCNP.
-- [ ] Rerun tritons from p + ⁹Be with better statistics: 11% below MCNP, whose error was 16%.
-- [ ] Look for MCNP's oversampling of MT=5, found in p + ⁹Be, in other evaluations that mix MT=5
-      with neutron-only levels.
+- [ ] Explain why MCNP makes 5% more helions than this code for 2.4 MeV p + ⁶Li (2.5 standard
+      deviations), after allowing for its stopping power.
 
 Features:
 
@@ -49,9 +42,8 @@ Features:
 
 Checks:
 
-- [ ] Validate it for deuterons in D/T gas below the first few centimeters. MCNP slows 300 keV
-      deuterons much less than ICRU 49 does, so only the shallowest depth could be compared.
-      Find out why the two stopping powers differ.
+- [ ] Validate it for deuterons in D/T gas below the first few centimeters. MCNP cannot: its stopping
+      power there is about 20% below ICRU 49's and SRIM's (see the data README).
 
 Features:
 

@@ -156,9 +156,10 @@ including:
   [data README](src/beamtarget/data/README.md)). This tests the calculation, not the data:
   for deuterons on uranium and protons on thorium, the data lack or may lack fission
   neutrons.
-- **Photons and light ions:** the photons, protons, deuterons, tritons, and alphas created in
-  thick targets are compared with MCNP 6.3's from the same data. They agree, except
-  that MCNP makes 10% more protons in 18 MeV p + ⁹Be than its own data give (see the
+- **Photons and light ions:** the photons, protons, deuterons, tritons, helions, and alphas
+  created in thick targets are compared with MCNP 6.3's from the same data. They agree, except
+  that MCNP makes 10% more protons in 18 MeV p + ⁹Be than its own data give, and 9% more helions in
+  2.4 MeV p + ⁶Li, partly from its stopping power (see the
   [data README](src/beamtarget/data/README.md#photons-and-light-ions)).
 - **Straggling:** the energy spread agrees with MCNP 6.3's within 3% for protons in beryllium
   (to a third of their energy) and lithium, and with a random walk of single particles. The
