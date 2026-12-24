@@ -87,6 +87,9 @@ BREAKUP_ENERGY = {(0, 1): 0.0, (1, 1): 0.0, (1, 2): 2.224566, (1, 3): 8.481798,
 # total when their parts are given
 SUMS = {4: range(50, 92), 103: range(600, 650), 104: range(650, 700), 105: range(700, 750),
         106: range(750, 800), 107: range(800, 850)}  # fmt: skip
+# Total production of neutrons, photons, p, d, t, 3He, and alphas (MT=201-207): sums over the
+# channels weighted by their yields, not reactions of their own
+PRODUCTION = range(201, 208)
 
 
 def _number(field):
@@ -574,7 +577,9 @@ class NeutronProduction:
             self.channels.extend(self._read_channels(mt, sections[(6, mt)], mf3))
 
         parts = [
-            xs for mt, (_, _, xs) in mf3.items() if mt not in (1, 2, 3) and mt not in redundant
+            xs
+            for mt, (_, _, xs) in mf3.items()
+            if mt not in (1, 2, 3) and mt not in redundant and mt not in PRODUCTION
         ]
         grid = np.unique(np.concatenate([p.x for p in parts])) if parts else np.array([0.0, 1.0])
         self.channel_sum = Tabulated(grid, sum(p(grid) for p in parts), [len(grid)], [2])

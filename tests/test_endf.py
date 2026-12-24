@@ -678,3 +678,16 @@ def test_spectra_integrated_exactly_over_bins(histogram):
     pieces = np.bincount(k, p * total, minlength=len(edges) - 1)
     np.testing.assert_allclose(exact, pieces, rtol=1e-4, atol=1e-9)
     assert exact.sum() == pytest.approx(total, rel=1e-12)
+
+
+# --- Sums and files without reactions ---------------------------------------------------------
+
+
+def test_total_production_is_not_a_reaction():
+    """MT=201 (total neutron production) is the sum of the neutron channels; counted as one
+    more reaction, it doubled the beam lost to them."""
+    x = NeutronProduction(ENDFB / "alphas" / "a-004_Be_009.endf")
+    channels = {c.mt: c.xs for c in x.channels}
+    for E in (3.0, 6.0, 10.0):
+        reactions = sum(xs(E * 1e6)[0] for xs in channels.values())
+        assert x.nonelastic_cross_section(E)[0] == pytest.approx(reactions, rel=1e-6)
