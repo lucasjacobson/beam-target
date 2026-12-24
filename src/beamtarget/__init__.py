@@ -16,17 +16,10 @@ logging is configured (the command line shows it; see setup_logging).
 import logging
 
 from .cli import InputError, load_input, main, run_case, setup_logging
+from .material import Material, Region, dt_gas, get_atom_density, parse_formula
 from .parallel import set_parallel
-from .source import (
-    BeamTarget,
-    Material,
-    Region,
-    dt_gas,
-    get_atom_density,
-    get_code_version,
-    get_package_version,
-    parse_formula,
-)
+from .source import BeamTarget
+from .version import get_code_version, get_package_version
 
 __version__ = get_package_version()
 

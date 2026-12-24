@@ -238,7 +238,7 @@ def test_radius_and_azimuth(sampled):
     the card, to SDEF_RADIUS_DECIMALS) at every azimuth: uniformly in area, or for a Gaussian
     beam as the Gaussian cut off there (see radial_fraction)."""
     s = sampled["source"]
-    from beamtarget.source import SDEF_RADIUS_DECIMALS
+    from beamtarget.sdef import SDEF_RADIUS_DECIMALS
 
     for k in range(s.position_bins_total):
         in_bin = sampled["i"] == k

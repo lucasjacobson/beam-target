@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from conftest import make_source
 
-from beamtarget.source import Material, dt_gas, get_atom_density, parse_formula
+from beamtarget.material import Material, dt_gas, get_atom_density, parse_formula
 from beamtarget.units import KEV, MICROAMPERE, TORR, ZERO_CELSIUS
 
 TID = Material("TiD1.5", "solid", atoms={"Ti": 1.0, "D": 1.5}, density=3.9)

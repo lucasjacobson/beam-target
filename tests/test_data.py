@@ -9,13 +9,9 @@ from conftest import data_path
 
 from beamtarget import stopping
 from beamtarget.nuclear import REACTIONS
-from beamtarget.source import (
-    DEFAULT_DATA_DIR,
-    SRIM_STOPPING_FILE,
-    _fortran_float,
-    read_drosg_koe,
-    read_srim_h5,
-)
+from beamtarget.reaction_data import _fortran_float, read_drosg_koe
+from beamtarget.slowing import SRIM_STOPPING_FILE, read_srim_h5
+from beamtarget.source import DEFAULT_DATA_DIR
 
 # --- DROSG-2000 cross sections ---------------------------------------------------------------
 

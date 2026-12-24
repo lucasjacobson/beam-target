@@ -1,0 +1,380 @@
+"""The reactions of a case: which nuclear-data library gives each target isotope's, the DROSG-2000
+cross-section files, and warnings about neutrons the data leave out."""
+
+import logging
+import os
+import re
+
+import numpy as np
+
+from .config import DROSG, ConfigError, load_config
+from .endf import EndfReaction, find_evaluation, load_evaluation
+from .nuclear import BEAMS, REACTIONS, atom_name, cm_energy, coulomb_barrier, neutron_channels
+from .units import KEV, MEV
+
+logger = logging.getLogger(__name__)
+
+# Warn if the explicit channels of an evaluation cover less than this fraction of its
+# non-elastic cross section at the beam energy (the neutrons of the rest are missing)
+ENDF_MISSING_WARNING = 0.01
+# Targets from thorium (Z = 90) up can fission: warn unless their evaluation gives fission
+# (MT=18) neutrons explicitly
+FISSION_MIN_Z = 90
+
+# A neutron channel that is open but not modeled is warned about once the beam's
+# center-of-mass energy reaches this fraction of the Coulomb barrier (see check_channels)
+COULOMB_FRACTION = 0.1
+
+_FORTRAN_EXPONENT = re.compile(r"^([+-]?(?:\d+\.?\d*|\.\d+))([+-]\d+)$")
+
+
+def _fortran_float(field):
+    """Convert one Fortran F-format field read with BLANK='NULL' to a float.
+
+    Spaces anywhere in the field are ignored, a blank field is 0, and an exponent may be
+    written without the "e" (8.619-4 = 8.619e-4).
+    """
+    field = field.replace(" ", "")
+    if not field:
+        return 0.0
+    m = _FORTRAN_EXPONENT.match(field)
+    if m:
+        return float(f"{m.group(1)}e{m.group(2)}")
+    return float(field)
+
+
+def read_drosg_koe(fname):
+    """Read the Legendre table of a DROSG-2000 cross-section file (*.KOE).
+
+    Follows how DROSG-2000 itself reads these files (FORMAT(10f8.0) with BLANK='NULL' in
+    LEGINT.f95): every line is ten 8-character fields, spaces inside a field are ignored,
+    and blank fields are zero. The first line holds EMIN, EMAX, EMINL, and EMAXL [MeV]; EMAXL is the
+    highest energy of the Legendre table. Each record is then two lines (20 values): incident
+    projectile energy [MeV], the center-of-mass differential cross section at 0 degrees [mb/sr]
+    and 18 Legendre coefficients, normalized to sum to 1. Reading stops at the record at
+    EMAXL; the records above it are single-angle data, not Legendre coefficients, and are not
+    used (see data/README.md).
+
+    Returns (E [MeV], total [mb/sr], coeffs) as arrays; coeffs has 18 columns. Raises
+    ValueError if the energies do not increase, a record's coefficients do not sum to 1 within
+    0.001 (the tolerance DROSG-2000 uses) or the file ends before EMAXL.
+    """
+    width, per_line = 8, 10
+    with open(fname, "r", encoding="ascii") as f:
+        lines = [line.rstrip("\r\n") for line in f]
+
+    def fields(line):
+        line = line.ljust(width * per_line)
+        return [_fortran_float(line[i * width : (i + 1) * width]) for i in range(per_line)]
+
+    E_maxl = fields(lines[0])[3]
+    records = []
+    for i in range(1, len(lines), 2):
+        values = fields(lines[i]) + fields(lines[i + 1] if i + 1 < len(lines) else "")
+        energy, total, coeffs = values[0], values[1], values[2:]
+        if records and energy <= records[-1][0]:
+            raise ValueError(f"{fname}: energy {energy} MeV (line {i + 1}) does not increase")
+        if abs(sum(coeffs) - 1) > 1e-3:
+            raise ValueError(
+                f"{fname}: Legendre coefficients at {energy} MeV (line {i + 1}) sum to "
+                f"{sum(coeffs):.5f}, not 1"
+            )
+        records.append([energy, total] + coeffs)
+        if energy >= E_maxl:
+            break
+    else:
+        raise ValueError(f"{fname}: no record at EMAXL = {E_maxl} MeV")
+
+    data = np.array(records)
+    return data[:, 0], data[:, 1], data[:, 2:]
+
+
+class ReactionData:
+    """Chooses a case's reactions and reads their cross sections (part of BeamTarget)."""
+
+    def select_reactions(self):
+        """Choose the data for each target isotope: the first nuclear_data library with data
+        for this beam on it (like MCNP's search of its xsdir).
+
+        - "drosg": the DROSG two-body reactions with that target (nuclear.REACTIONS).
+        - A directory: the evaluated file for this beam on that target (endf.find_evaluation;
+          of several TENDL variants, the most complete up to the beam energy), as one
+          EndfReaction with every neutron-producing channel merged.
+
+        Only reactions whose target isotope is present are kept: a beam has no reaction (and
+        no yield in the outputs) for an isotope the targets do not hold.
+
+        An evaluation that ends below the beam energy at entry is skipped, and the search goes
+        on to the next library (check_channels warns if no library then covers the isotope). So is
+        one in a format the code does not support (check_channels warns, as the libraries
+        listed first are preferred), and one with elastic scattering only, such as ENDF/B-VIII.1's
+        p + 1H (which says nothing about reactions, so check_channels treats the isotope as
+        one without an evaluation).
+
+        Sets self.reactions ({key: Reaction or EndfReaction}, DROSG reactions first),
+        self.reaction_data ({key: description of the data used}), self.skipped_data, and
+        self.unsupported_data.
+        """
+        present = sorted(
+            {za for m in self.unique_materials() for za, f in m.isotope_fractions.items() if f > 0}
+        )
+        drosg = [r for r in REACTIONS.values() if r.beam == self.beam]
+        E_entry = self.beam_energy_entry / MEV
+        claimed = {}  # (Z, A) -> DROSG or EndfReaction
+        self.skipped_data = {}  # (Z, A) -> evaluations skipped for ending below the beam energy
+        self.unsupported_data = {}  # (Z, A) -> why each evaluation that cannot be read was skipped
+        for za in present:
+            for entry in self.nuclear_data:
+                if entry == DROSG:
+                    if any(r.target == za for r in drosg):
+                        claimed[za] = DROSG
+                        break
+                else:
+                    try:
+                        path = find_evaluation(entry, self.beam, za, E_max=E_entry)
+                        if not path:
+                            continue
+                        reaction = EndfReaction(path, library=entry)
+                    except NotImplementedError as e:
+                        self.unsupported_data.setdefault(za, []).append(str(e))
+                        continue
+                    if reaction.production.elastic_only:
+                        continue
+                    if reaction.production.emax < E_entry:  # Ends too low: try the next library
+                        self.skipped_data.setdefault(za, []).append(
+                            f"{path} (ends at {reaction.production.emax * MEV / KEV:g} keV)"
+                        )
+                        continue
+                    claimed[za] = reaction
+                    break
+
+        self.reactions = {}
+        self.reaction_data = {}
+        for r in drosg:
+            if claimed.get(r.target) == DROSG:
+                self.reactions[r.key] = r
+                self.reaction_data[r.key] = f"DROSG-2000 v12.01, {r.data_file}"
+        for za, source in claimed.items():
+            if source == DROSG:
+                continue
+            self.reactions[source.key] = source
+            # The file, relative to its library's directory (listed in nuclear_data_dirs)
+            try:
+                where = os.path.relpath(source.path, source.library).replace(os.sep, "/")
+            except ValueError:  # On another drive
+                where = source.path
+            self.reaction_data[source.key] = f"{source.evaluation} ({where})"
+
+    def data_for(self, za):
+        """Return the description of the data used for a target isotope (Z, A), or None."""
+        data = [self.reaction_data[k] for k, r in self.reactions.items() if r.target == za]
+        return data[0] if data else None
+
+    def _is_endf(self, rxn):
+        return isinstance(self.reactions[rxn], EndfReaction)
+
+    def read_cross_sections(self):
+        """Read the cross sections of the beam's reactions from the DROSG-2000 files (see
+        read_drosg_koe), and check that the beam energy is within their range.
+
+        The center-of-mass differential cross section is
+
+            dsigma/dOmega_cm(E, mu) = total(E) * sum_l coeffs[l](E) * P_l(mu)
+
+        at the energy E the data are tabulated at (see nuclear.Reaction.data_energy). Stores
+        self.xs_data[rxn] with "E" [keV], "total" [b/sr] and "coeffs".
+
+        Raises ValueError if, for a reaction whose target isotope is in some region, the beam
+        energy at entry is above the end of its Legendre data. (Other neutron channels opening
+        below that only give warnings, see check_channels.)
+        """
+        self.xs_data = {}
+        files = {}
+        for rxn, reaction in self.reactions.items():
+            if self._is_endf(rxn):
+                continue  # Evaluated data: read by EndfReaction
+            if reaction.data_file not in files:
+                path = os.path.join(self.data_dir, reaction.data_file)
+                files[reaction.data_file] = read_drosg_koe(path)
+            E, total, coeffs = files[reaction.data_file]
+            self.xs_data[rxn] = {
+                "E": E * MEV,  # [eV]
+                "total": total / 1000,  # mb/sr -> b/sr
+                "coeffs": coeffs,
+            }
+
+            if not np.any(self._target_fractions(reaction) > 0):
+                continue
+            E_entry = self.beam_energy_entry
+            E_data_max = self.xs_data[rxn]["E"][-1]
+            if reaction.data_energy(E_entry) > E_data_max:
+                raise ValueError(
+                    f"{self.name}: the beam energy at entry ({E_entry / KEV:g} keV) is above "
+                    f"the end of the {reaction.label} Legendre data "
+                    f"({E_data_max / reaction.data_energy(1.0) / KEV:.6g} keV)"
+                )
+
+    def check_channels(self):
+        """Warn about neutron-producing channels that are open but not modeled.
+
+        For every isotope in the target, the channels are: for a reaction target, the
+        reaction's competing channels (see nuclear.Reaction.competing_channels); for any
+        other isotope, the generic (b,n), (b,2n) and (b,np) channels of the beam b (see
+        nuclear.neutron_channels). A channel is warned about if the beam energy at entry is
+        above its threshold and the center-of-mass energy is at least COULOMB_FRACTION of the
+        Coulomb barrier (below that, tunneling makes it negligible). The case still runs;
+        those neutrons are missing from the results.
+
+        Sets self.warnings (list of messages, also logged as warnings and written to the
+        summary).
+        """
+        self.warnings = []
+        E = self.beam_energy_entry / MEV
+        beam = BEAMS[self.beam]
+        where = {}  # (Z, A) -> names of the materials holding it
+        for material in self.unique_materials():
+            for za, fraction in material.isotope_fractions.items():
+                if fraction > 0:
+                    where.setdefault(za, []).append(material.name)
+        targets = {}
+        evaluated = {}
+        for rxn, reaction in self.reactions.items():
+            if self._is_endf(rxn):
+                evaluated[reaction.target] = reaction
+            else:
+                targets.setdefault(reaction.target, []).extend(reaction.competing_channels())
+        for za, reaction in sorted(evaluated.items()):
+            # Every channel of an evaluation is used; warn only if some are missing from it
+            missing = reaction.production.missing_fraction(E)
+            if missing > ENDF_MISSING_WARNING:
+                message = (
+                    f"the {reaction.label} evaluation ({os.path.basename(reaction.path)}) gives "
+                    f"channels for only {1 - missing:.0%} of its non-elastic cross section at "
+                    f"{self.beam_energy_entry / KEV:g} keV, so the neutrons of the rest are "
+                    "missing"
+                )
+                self.warnings.append(message)
+                logger.warning(f"{self.name}: warning: {message}")
+        for za, reasons in sorted(self.unsupported_data.items()):
+            used = self.data_for(za)
+            message = (
+                f"an evaluation for {BEAMS[self.beam].description}s on {atom_name(*za)} is in a "
+                f"format that is not supported, so {used or 'no data'} is used instead: "
+                + "; ".join(reasons)
+            )
+            self.warnings.append(message)
+            logger.warning(f"{self.name}: warning: {message}")
+        for za in sorted(where):
+            # Fission: an actinide's evaluation must give fission (MT=18) neutrons explicitly;
+            # many (TENDL's, for instance) leave fission out, losing most of the neutrons
+            reaction = evaluated.get(za)
+            has_fission = reaction is not None and any(
+                c.mt == 18 for c in reaction.production.channels
+            )
+            above = cm_energy(self.beam, za, E) / coulomb_barrier(beam.Z, beam.A, *za)
+            if za[0] >= FISSION_MIN_Z and not has_fission and above >= COULOMB_FRACTION:
+                source = (
+                    f"its evaluation ({os.path.basename(reaction.path)}) gives no fission (MT=18) "
+                    "neutrons"
+                    if reaction is not None
+                    else "there is no evaluation for it"
+                )
+                message = (
+                    f"fission of {atom_name(*za)} ({', '.join(where[za])}) is open but not "
+                    f"modeled, so its neutrons, often most of them, are missing: {source} "
+                    "(FENDL-3.2c gives fission for protons on 235U and 238U)"
+                )
+                self.warnings.append(message)
+                logger.warning(f"{self.name}: warning: {message}")
+            if za in evaluated:
+                continue
+            if za in self.skipped_data:
+                message = (
+                    f"no evaluation for {BEAMS[self.beam].description}s on {atom_name(*za)} "
+                    f"reaches the beam energy ({self.beam_energy_entry / KEV:g} keV); skipped: "
+                    + "; ".join(self.skipped_data[za])
+                )
+                self.warnings.append(message)
+                logger.warning(f"{self.name}: warning: {message}")
+            channels = targets[za] if za in targets else neutron_channels(self.beam, za)
+            barrier = coulomb_barrier(beam.Z, beam.A, *za)
+            fraction = cm_energy(self.beam, za, E) / barrier
+            seen = set()
+            for threshold, label in sorted(channels):
+                if label in seen or E <= threshold or fraction < COULOMB_FRACTION:
+                    continue
+                seen.add(label)
+                why = (
+                    f"its threshold is {threshold * MEV / KEV:.6g} keV"
+                    if threshold > 0
+                    else "it has no threshold"
+                )
+                if fraction < 1:
+                    why += f"; the beam is at {fraction:.0%} of the Coulomb barrier"
+                message = (
+                    f"{label} is open but not modeled, so its neutrons are missing ("
+                    f"{atom_name(*za)} in {', '.join(where[za])}): the beam enters at "
+                    f"{self.beam_energy_entry / KEV:g} keV and {why}"
+                )
+                self.warnings.append(message)
+                logger.warning(f"{self.name}: warning: {message}")
+            if seen and za in targets:
+                better = self.better_evaluation(za, E)
+                if better:
+                    self.warnings.append(better)
+                    logger.warning(f"{self.name}: warning: {better}")
+
+    def better_evaluation(self, za, E):
+        """Return a message naming an evaluation that gives the neutrons of a built-in
+        reaction's open competing channels, or None.
+
+        For a target isotope za whose built-in (DROSG) reactions miss channels open at the
+        entry energy E [MeV], look for an evaluation of this beam on it that reaches E, gives
+        neutrons from more than two-body channels to discrete levels (MT=50-90) at E, and
+        leaves at most ENDF_MISSING_WARNING of the non-elastic cross section uncovered: first
+        in the case's nuclear_data libraries (which "drosg" comes before), then in the other
+        libraries of the user's configuration file.
+        """
+        places = [
+            (given, directory, True)
+            for given, directory in zip(self.nuclear_data_given, self.nuclear_data)
+            if directory != DROSG
+        ]
+        try:
+            libraries = load_config()["libraries"]
+        except ConfigError:
+            libraries = {}
+        listed = {os.path.normcase(os.path.abspath(d)) for _, d, _ in places}
+        places += [
+            (name, directory, False)
+            for name, directory in libraries.items()
+            if os.path.normcase(os.path.abspath(directory)) not in listed
+        ]
+        for name, directory, in_list in places:
+            try:
+                path = find_evaluation(directory, self.beam, za, E_max=E)
+                if path is None:
+                    continue
+                production = load_evaluation(path)
+            except (OSError, ValueError, NotImplementedError):
+                continue
+            beyond_levels = any(
+                not 50 <= c.mt <= 90 and c.production(E) > 0 for c in production.channels
+            )
+            if (
+                production.emax < E
+                or not beyond_levels
+                or production.missing_fraction(E) > ENDF_MISSING_WARNING
+            ):
+                continue
+            where = (
+                f'list "{name}" before "drosg" in nuclear_data'
+                if in_list
+                else f'add "{name}" (from your configuration file) to nuclear_data before "drosg"'
+            )
+            return (
+                f"{name} has an evaluation of {production.label} ({os.path.basename(path)}, to "
+                f"{production.emax:g} MeV) that gives these channels' neutrons: {where} to use "
+                f"it for {atom_name(*za)}"
+            )
+        return None

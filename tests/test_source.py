@@ -9,14 +9,11 @@ import pytest
 from conftest import SMALL_CASE, channel_warnings, in_code_units, make_source
 
 from beamtarget.nuclear import REACTIONS
-from beamtarget.source import (
-    CODE_URL,
-    HDF5_FORMAT_VERSION,
-    SDEF_RADIUS_DECIMALS,
-    _plot_label,
-    _toml_wrapped,
-)
+from beamtarget.plots import _plot_label
+from beamtarget.results import HDF5_FORMAT_VERSION, _toml_wrapped
+from beamtarget.sdef import SDEF_RADIUS_DECIMALS
 from beamtarget.units import KEV, MEV
+from beamtarget.version import CODE_URL
 
 # Highest beam energy for SMALL_CASE (D and T): where T(d,np)T opens [keV]
 MAX_ENERGY = REACTIONS["DT"].complete_up_to()[0] * MEV / KEV
@@ -870,7 +867,7 @@ def test_wall_only_where_given():
 
 
 def test_sum_on_common_grid():
-    from beamtarget.source import sum_on_common_grid
+    from beamtarget.plots import sum_on_common_grid
 
     grid, total = sum_on_common_grid(
         [np.array([0.2, 0.3, 0.4]), np.array([0.3, 0.4, 0.5, 0.6])],
@@ -883,7 +880,7 @@ def test_sum_on_common_grid():
 def test_edge_slivers():
     """Only cells at the edge of the nonzero region, and much fainter than a neighbor, are
     left blank in the maps."""
-    from beamtarget.source import _edge_slivers
+    from beamtarget.plots import _edge_slivers
 
     density = np.array(
         [

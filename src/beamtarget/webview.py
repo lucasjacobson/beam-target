@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .source import ALL_REACTIONS
+from .plots import ALL_REACTIONS
 from .view import read_surfaces
 
 TEMPLATE = Path(__file__).with_name("web") / "surface.html"

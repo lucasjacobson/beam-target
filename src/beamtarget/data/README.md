@@ -1,10 +1,11 @@
 # Nuclear data
 
-The files in this directory are read by `BeamTarget` (see `read_drosg_koe`,
-`read_srim_h5`, `read_cross_sections` and `read_stopping_power` in `source.py`, `load` in
-`stopping.py`, and `mass_table` and `natural_abundances` in `nuclear.py`). The DROSG files and
-the mass table are kept exactly as distributed, the DROSG files including their Windows (CRLF)
-line endings (see `.gitattributes`).
+The files in this directory are read by `BeamTarget` (see `read_drosg_koe` and
+`read_cross_sections` in `reaction_data.py`, `read_srim_h5` in `slowing.py`,
+`read_stopping_power` in `source.py`, `load` in `stopping.py`, and `mass_table` and
+`natural_abundances` in `nuclear.py`). The DROSG files and the mass table are kept exactly as
+distributed, the DROSG files including their Windows (CRLF) line endings (see
+`.gitattributes`).
 
 | File | Contents | Source |
 |---|---|---|
@@ -79,7 +80,7 @@ the other particle, so μ changes sign.
 "Complete up to" is the lab beam energy at which another neutron-producing channel of the same
 beam and target opens (relativistic threshold from the masses in `nuclear.py`); above it the
 two-body reaction no longer gives all the neutrons. The case still runs, with a warning naming
-the channel whose neutrons are missing (see `check_channels` in `source.py`, which also warns
+the channel whose neutrons are missing (see `check_channels` in `reaction_data.py`, which also warns
 about open (b,n), (b,2n) and (b,np) channels of any other isotope in the target, once the beam
 reaches a tenth of the Coulomb barrier). (For ⁷Li, the 4.57 MeV ⁷Be state opens a little
 higher, at about 7.11 MeV.) Below the first tabulated energy the code takes the cross section to

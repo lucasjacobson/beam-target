@@ -18,9 +18,9 @@ from regression_cases import BE, ENDFB, FENDL, TA, TID, unpacked_library
 
 import beamtarget
 import beamtarget.endf as endf
-import beamtarget.source as source
+import beamtarget.spectra as spectra
 from beamtarget import BeamTarget, Region
-from beamtarget.source import dt_gas
+from beamtarget.material import dt_gas
 from beamtarget.units import KEV, MEV, MILLIAMPERE, MILLIRADIAN, TORR, ZERO_CELSIUS
 
 # Slow: skipped by default; run with pytest -m slow (see pyproject.toml)
@@ -65,13 +65,13 @@ CASES = {
 # Each numerical setting, and how to refine it (4 times finer)
 REFINEMENTS = {
     "beam-energy interpolation": lambda m: m.setattr(
-        source, "ENDF_INTERPOLATION_TOLERANCE", source.ENDF_INTERPOLATION_TOLERANCE / 4
+        spectra, "ENDF_INTERPOLATION_TOLERANCE", spectra.ENDF_INTERPOLATION_TOLERANCE / 4
     ),
     "continuum slices": lambda m: m.setattr(
         endf, "CONTINUUM_ANGLE_SHIFT", endf.CONTINUUM_ANGLE_SHIFT / 4
     ),
     "CM angle cells": lambda m: m.setattr(
-        source, "ENDF_ANGLE_CELLS_PER_BIN", 4 * source.ENDF_ANGLE_CELLS_PER_BIN
+        spectra, "ENDF_ANGLE_CELLS_PER_BIN", 4 * spectra.ENDF_ANGLE_CELLS_PER_BIN
     ),
     "position steps": None,  # position_substeps, set on the regions
 }
@@ -115,7 +115,7 @@ def test_results_converged(default_results, case, refinement, monkeypatch):
     for rxn in base.reactions_present():
         a, b = base.neutrons[rxn], fine.neutrons[rxn]
         cells_a, cells_b = a.sum(0), b.sum(0)
-        change = source._interpolation_change(cells_b, cells_a)
+        change = spectra._interpolation_change(cells_b, cells_a)
         assert change <= CELLS_RMS, f"{rxn}: (angle, energy) cells change {change:.2%} rms"
         positions_a, positions_b = a.sum((1, 2)), b.sum((1, 2))
         big = positions_b > 0.01 * positions_b.max()
@@ -125,8 +125,8 @@ def test_results_converged(default_results, case, refinement, monkeypatch):
 
 def test_unconverged_interpolation_warns(monkeypatch, tmp_path):
     """If the beam-energy grid cannot be refined enough, the case says so."""
-    monkeypatch.setattr(source, "ENDF_INTERPOLATION_TOLERANCE", 1e-6)
-    monkeypatch.setattr(source, "ENDF_MAX_HALVINGS", 1)
+    monkeypatch.setattr(spectra, "ENDF_INTERPOLATION_TOLERANCE", 1e-6)
+    monkeypatch.setattr(spectra, "ENDF_MAX_HALVINGS", 1)
     s = run(CASES["p_Be_18_endfb81"](tmp_path))
     assert any("had not converged after 1 halvings" in w for w in s.warnings)
 
@@ -136,9 +136,9 @@ def test_coarse_grid_is_refined(monkeypatch, tmp_path):
     the result is the same as from a fine one."""
     settings = CASES["p_Be_18_endfb81"](tmp_path)
     coarse = run(settings)
-    monkeypatch.setattr(source, "ENDF_ENERGY_STEP", (0.005, 0.00125))
-    monkeypatch.setattr(source, "ENDF_MAX_HALVINGS", 1)
-    monkeypatch.setattr(source, "ENDF_INTERPOLATION_TOLERANCE", 1.0)  # One halving: 0.25%
+    monkeypatch.setattr(spectra, "ENDF_ENERGY_STEP", (0.005, 0.00125))
+    monkeypatch.setattr(spectra, "ENDF_MAX_HALVINGS", 1)
+    monkeypatch.setattr(spectra, "ENDF_INTERPOLATION_TOLERANCE", 1.0)  # One halving: 0.25%
     fine = run(CASES["p_Be_18_endfb81"](tmp_path))
     a, b = coarse.neutrons["p9Be_xn"].sum(0), fine.neutrons["p9Be_xn"].sum(0)
-    assert source._interpolation_change(b, a) <= 0.01
+    assert spectra._interpolation_change(b, a) <= 0.01

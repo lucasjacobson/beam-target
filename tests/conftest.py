@@ -8,7 +8,8 @@ import pytest
 
 from beamtarget import BeamTarget, Region
 from beamtarget.config import ConfigError, config_path, load_config
-from beamtarget.source import DEFAULT_DATA_DIR, dt_gas
+from beamtarget.material import dt_gas
+from beamtarget.source import DEFAULT_DATA_DIR
 from beamtarget.units import to_internal
 
 REPO_DIR = Path(__file__).resolve().parents[1]

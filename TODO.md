@@ -23,5 +23,3 @@ first in each list. What the code leaves out on purpose is described under
 
 - [ ] Release a new version. Gaussian and wobbled beams and the beam's maximum radius came after
       `v0.1.0`. `CITATION.cff` needs the new version and date.
-- [ ] Consider splitting `source.py` (about 3,400 lines), for example by moving the SDEF, HDF5, text, and
-      plot output into their own modules.

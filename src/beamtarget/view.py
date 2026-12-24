@@ -14,7 +14,7 @@ import argparse
 import h5py
 import numpy as np
 
-from .source import ALL_REACTIONS, _plot_label, sum_on_common_grid, surface_density
+from .plots import ALL_REACTIONS, _plot_label, sum_on_common_grid, surface_density
 
 
 def read_surfaces(path, reactions=None, energy=None):

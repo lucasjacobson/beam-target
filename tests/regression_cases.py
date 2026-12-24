@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 
 from beamtarget import BeamTarget, Material, Region
-from beamtarget.source import dt_gas
+from beamtarget.material import dt_gas
 from beamtarget.units import KEV, MEV, MILLIAMPERE, MILLIRADIAN, TORR, ZERO_CELSIUS
 
 DATA = Path(__file__).resolve().parent / "data"

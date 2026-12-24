@@ -13,7 +13,7 @@ import numpy as np
 from matplotlib import pyplot as plt
 
 from beamtarget import BeamTarget
-from beamtarget.source import Region, dt_gas
+from beamtarget.material import Region, dt_gas
 from beamtarget.units import KEV, MEV, TORR, ZERO_CELSIUS
 
 plt.rcParams["font.family"] = "serif"

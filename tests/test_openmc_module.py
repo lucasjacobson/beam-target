@@ -11,8 +11,9 @@ import pytest
 
 from beamtarget import openmc_source
 from beamtarget.cli import OPENMC_MODULE, write_openmc_module
-from beamtarget.source import CODE_URL, SDEF_DIRECTIONS, get_code_version
+from beamtarget.sdef import SDEF_DIRECTIONS
 from beamtarget.units import UNITS, to_internal
+from beamtarget.version import CODE_URL, get_code_version
 
 
 def test_imports_nothing_from_beamtarget():

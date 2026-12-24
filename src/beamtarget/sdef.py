@@ -1,0 +1,335 @@
+"""The MCNP SDEF source card of a case (docs/outputs.md describes it)."""
+
+import textwrap
+
+import numpy as np
+
+from .openmc_source import gaussian_radial_table
+from .results import _make_parent_dir
+from .units import MEV
+
+# Decimal places for the beam radii in the SDEF card [cm]
+SDEF_RADIUS_DECIMALS = 5
+
+# MCNP source direction -> (AXS vector, VEC vector, reverse the position distributions).
+# For "-z" the extent runs along +z and the position-dependent distributions are written
+# in reverse order instead of using AXS = 0 0 -1, which ADVANTG does not handle correctly.
+# As a result, for "-z" POS is the downstream (backstop) end of the source; for every other
+# direction POS is the point where the beam enters the first region. get_mcnp_sdef takes
+# the beam entry point for every direction and sets POS accordingly.
+SDEF_DIRECTIONS = {
+    "-x": ("-1 0 0", "-1 0 0", False),
+    "+x": ("1 0 0", "1 0 0", False),
+    "-y": ("0 -1 0", "0 -1 0", False),
+    "+y": ("0 1 0", "0 1 0", False),
+    "-z": ("0 0 1", "0 0 -1", True),
+    "+z": ("0 0 1", "0 0 1", False),
+}
+
+
+def _format_values(values, fmt, per_line, indent="\n       "):
+    """Format values as an MCNP data list, wrapping after every per_line entries. fmt is a
+    format specification or a function that returns the text for one value."""
+    s = ""
+    for i, x in enumerate(values):
+        if i > 0 and i % per_line == 0:
+            s += indent
+        s += " " + (fmt(x) if callable(fmt) else format(x, fmt))
+    return s
+
+
+def _clean_float_text(x):
+    """Return a float as Python stores it (shortest exact text), without floating-point
+    artifacts such as 131.90200000000002 from adding up lengths."""
+    return repr(float(f"{x:.12g}"))
+
+
+def _cosine_text(x):
+    """Return a cosine with 15 decimal places in a fixed width of 18 characters, so columns line
+    up; values within 1e-12 of zero (such as cos(90 deg), 6.1e-17 in floating point) are 0."""
+    return f"{0.0 if abs(x) < 1e-12 else float(x):18.15f}"
+
+
+class SdefCard:
+    """Writes a case as an MCNP SDEF card (part of BeamTarget)."""
+
+    def sdef_positions(self, direction="-z", entry_position=None, backstop_position=None):
+        """Return (entry, backstop): the points [cm] where the beam enters the first region
+        and where it reaches the backstop, from one of them (the source's total length apart
+        along the beam direction). Give entry_position or backstop_position, not both; with
+        neither, the beam enters at the origin. backstop_position places the source by its
+        backstop end, which stays put even when a length is calculated.
+        """
+        if direction not in SDEF_DIRECTIONS:
+            raise ValueError(
+                f"direction must be one of {', '.join(SDEF_DIRECTIONS)}, got {direction!r}"
+            )
+        if entry_position is not None and backstop_position is not None:
+            raise ValueError("give entry_position or backstop_position, not both")
+        given = backstop_position if entry_position is None else entry_position
+        name = "entry_position" if backstop_position is None else "backstop_position"
+        point = np.array((0.0, 0.0, 0.0) if given is None else given, dtype=float)
+        if point.shape != (3,) or not np.all(np.isfinite(point)):
+            raise ValueError(f"{name} must be three numbers (x, y, z), got {given!r}")
+        _, vec, _ = SDEF_DIRECTIONS[direction]
+        along = self.x_grid_out[-1] * np.array(vec.split(), dtype=float)
+        if backstop_position is None:
+            return point, point + along
+        return point - along, point
+
+    def get_mcnp_sdef(
+        self, direction="-z", run_info=None, entry_position=None, backstop_position=None
+    ):
+        """Return an MCNP SDEF source definition as a string.
+
+        The source is a cylinder along the beam axis, from where the beam enters the first region
+        to the backstop, headed by the case summary (see get_summary) and notes on using it;
+        docs/outputs.md describes the card. Place it by its entry point (entry_position) or its
+        backstop end (backstop_position); see sdef_positions. For -z the card runs along +z with
+        POS at the backstop end (see SDEF_DIRECTIONS); for every other direction POS is the entry
+        point.
+
+        Args:
+            direction: Beam direction, one of SDEF_DIRECTIONS ("-x", "+x", ..., "+z").
+            run_info: Optional extra entries for the summary's [run] section.
+            entry_position: Point where the beam enters the first region, (x, y, z) [cm].
+            backstop_position: Point where the beam reaches the backstop, instead.
+        """
+        entry, backstop = self.sdef_positions(direction, entry_position, backstop_position)
+        axs, vec, reverse_x = SDEF_DIRECTIONS[direction]
+        length = self.x_grid_out[-1]
+        pos = backstop if reverse_x else entry  # For -z the card runs along +z from the backstop
+
+        def point(p):
+            return " ".join(f"{v + 0.0:.12g}" for v in p)  # + 0.0 turns -0.0 into 0
+
+        # The radius varies along the beam if it diverges or a narrower wall scrapes it
+        divergent = np.ptp(self.radius_mids_out) > 0
+        isotropic = self.angle_bin_width == 180
+        dashed_line = "c " + "-" * 78 + "\n"
+
+        run = {
+            **(run_info or {}),
+            "sdef_direction": direction,
+            "sdef_entry_position": entry,
+            "sdef_backstop_position": backstop,
+        }
+        s = self._sdef_header(dashed_line, run)
+
+        # Notes on using the source
+        s += "c\n"
+        s += "c     Using this source:\n"
+        s += "c     - Tallies are per source neutron: multiply them by yield_total\n"
+        s += f"c       ({self.yield_total:.6e} n/s) for absolute rates.\n"
+        s += f"c     - The beam enters at ({point(entry)}) cm, travels along {direction} and\n"
+        s += (
+            f"c       reaches the backstop at ({point(backstop)}) cm, {length:.6g} cm further on.\n"
+        )
+        if reverse_x:
+            s += "c       This -z card runs along +z, so POS is the backstop end.\n"
+        if isotropic:
+            s += "c     - Emission is isotropic, with one energy spectrum for all positions.\n"
+        else:
+            s += "c     - Neutron energy depends on emission angle but not on position along the\n"
+            s += "c       beam: the drop in neutron energy as the beam slows is averaged out.\n"
+            s += "c       This is a limitation of MCNP: an SDEF distribution can depend on only\n"
+            s += "c       one other variable, so energy depends on direction (ERG = FDIR) and\n"
+            s += "c       cannot also depend on position along the beam.\n"
+            s += "c     - The angular distribution is also averaged over position along the\n"
+            s += "c       beam, again because of MCNP: making direction depend on position\n"
+            s += "c       (DIR = FEXT) is not accepted together with ERG = FDIR.\n"
+        s += "c\n"
+        s += dashed_line
+
+        # SDEF card
+        s += "c\n"
+        s += "  sdef  par = n\n"
+        s += f"        pos = {point(pos)}\n"
+        s += f"        axs = {axs}\n"
+        s += f"        vec = {vec}\n"
+        s += "        ext = d1\n"
+        if not isotropic:
+            s += "        dir = d2\n"
+        s += "        rad = fext = d3\n" if divergent else "        rad = d3\n"
+        s += "        erg = d4\n" if isotropic else "        erg = fdir = d4\n"
+        s += "c\n"
+        s += dashed_line
+
+        # Extent distribution: region boundaries, with interpolated points inside each region
+        ext = sum(np.sum(self.neutrons[rxn], (1, 2)) for rxn in self.reactions)
+        nvals = self.position_bins
+        Lvals = self.length
+        if reverse_x:
+            ext = ext[::-1]
+            nvals = nvals[::-1]
+            Lvals = Lvals[::-1]
+        si1 = "0"
+        for n, x in zip(nvals, np.cumsum(Lvals)):  # x: position of each region's far end
+            if n == 2:
+                si1 += " i"
+            elif n > 2:
+                si1 += f" {n - 1}i"
+            si1 += f" {_clean_float_text(x)}"
+        si1 = textwrap.fill(si1, width=72).replace("\n", "\n        ")
+        s += "c\n"
+        s += "  sc1   Extent distribution\n"
+        s += f"  si1   {si1}\n"
+        s += "  sp1  " + _format_values(np.append(0, ext), ".5e", 6) + "\n"
+        s += "c\n"
+        s += dashed_line
+
+        # Angular distribution. MCNP needs increasing cosines, so bins run from 180 to 0 deg.
+        if not isotropic:
+            dir_vals = sum(np.sum(self.neutrons[rxn], (0, 2)) for rxn in self.reactions)
+            s += "c\n"
+            s += "  sc2   Angular distribution\n"
+            # Three cosines per line keeps the lines within 80 characters
+            s += "  si2  " + _format_values(self.cosine_grid_out[::-1], _cosine_text, 3) + "\n"
+            s += "  sp2  " + _format_values(np.append(0, dir_vals[::-1]), "11.5e", 6) + "\n"
+            s += "c\n"
+            s += dashed_line
+
+        # Radial distribution: uniform in area out to the beam edge radius of each bin, or for
+        # a Gaussian beam the Gaussian cut off there (a density, interpolated linearly)
+        gaussian = self.beam_profile == "gaussian"
+
+        def radial(sid, r):
+            # The edge radius to SDEF_RADIUS_DECIMALS decimal places, without trailing zeros
+            edge = f"{r:.{SDEF_RADIUS_DECIMALS}f}".rstrip("0").rstrip(".")
+            if not gaussian:
+                return f"  si{sid:<3d} 0 {edge}"
+            radii, density = gaussian_radial_table(self.beam_sigma, r, self.beam_wobble_radius or 0)
+            # The radii are evenly spaced from 0 to the edge: MCNP's "ni" fills them in
+            text = f"  si{sid:<3d} A 0 {len(radii) - 2}i {edge}"
+            return text + f"\n  sp{sid:<3d}" + _format_values(density / density.max(), ".5e", 6)
+
+        s += "c\n"
+        if gaussian:
+            wobble = self.beam_wobble_radius or 0.0
+            s += (
+                f"  sc3   Radial distribution: Gaussian, sigma = {self.beam_sigma:.6g} cm"
+                + (f", wobbled at {wobble:.6g} cm" if wobble else "")
+                + ", cut off\n"
+            )
+        else:
+            s += "  sc3   Radial distribution\n"
+        if divergent:
+            rmids = self.radius_mids_out[::-1] if reverse_x else self.radius_mids_out
+            smids = self.scrape_mids_out[::-1] if reverse_x else self.scrape_mids_out
+            s += "  ds3 S" + _format_values(101 + np.arange(len(rmids)), "3d", 18) + "\n"
+            s += "c\n"
+            for i, (r, scraped) in enumerate(zip(rmids, smids)):
+                text = radial(101 + i, r)
+                if scraped > 0:  # After the first line, which is short enough for the comment
+                    first, _, rest = text.partition("\n")
+                    text = f"{first}  $ ({scraped * 100:.2f}% scraped)" + (
+                        "\n" + rest if rest else ""
+                    )
+                s += text + "\n"
+        else:
+            s += radial(3, self.radius_mids_out[0]) + "\n"
+        s += "c\n"
+        s += dashed_line
+
+        # Energy distribution: one segment of bins per group of reactions whose energies
+        # overlap (such as DD and DT side by side), each starting with a zero bin
+        s += "c\n"
+        s += "  sc4   Energy distribution\n"
+        if isotropic:
+            spectra = {rxn: np.sum(self.neutrons[rxn], (0, 1)) for rxn in self.reactions}
+            si, sp = self._sdef_energy_bins(spectra, trim=False)
+            s += f"  si4  {si}\n"
+            s += "  sp4  " + _format_values(sp, ".5e", 6) + "\n"
+            s += "c\n"
+        else:
+            sids = 501 + np.arange(self.num_angle_bins_out)
+            s += "  ds4 S" + _format_values(sids, "3d", 18) + "\n"
+            s += "c\n"
+            for i, sid in enumerate(sids):
+                # Distribution i covers angle bin i counted from 180 degrees, matching si2; k is
+                # that bin's index in angle_grid_out, which runs from 0 degrees
+                k = self.num_angle_bins_out - 1 - i
+                spectra = {rxn: np.sum(self.neutrons[rxn][:, k, :], 0) for rxn in self.reactions}
+                note = ""
+                if not any(np.any(spectrum > 0) for spectrum in spectra.values()):
+                    # No neutrons at these angles (sp2 gives them zero probability), but the
+                    # distribution must still be valid: use the spectrum over all angles
+                    spectra = {rxn: np.sum(self.neutrons[rxn], (0, 1)) for rxn in self.reactions}
+                    note = "; no neutrons, never sampled"
+                si, sp = self._sdef_energy_bins(spectra, trim=True)
+                s += (
+                    f"  sc{sid:<3d} Energy distribution "
+                    f"({self.angle_grid_out[k]:.12g} - {self.angle_grid_out[k + 1]:.12g} degrees"
+                    f"{note})\n"
+                )
+                s += f"  si{sid:<3d}{si}\n"
+                s += f"  sp{sid:<3d}" + _format_values(sp, ".5e", 6) + "\n"
+                s += "c\n"
+        s += dashed_line
+
+        return s
+
+    def _sdef_header(self, dashed_line, run_info):
+        """Return the comment block at the top of the SDEF card: the case summary (see
+        get_summary) with each line as an MCNP comment."""
+        s = dashed_line
+        s += f"c     Source definition for {self.name}, made by beam-target\n"
+        s += "c     Case summary (TOML; the same as summary.toml written by write_text_files):\n"
+        s += dashed_line
+        s += "c\n"
+        for line in self.get_summary(run_info, title=False).splitlines():
+            s += f"c {line}".rstrip() + "\n"
+        s += "c\n"
+        s += dashed_line
+        return s
+
+    def _sdef_energy_bins(self, spectra, trim):
+        """Return the SI entries and SP values of an energy distribution.
+
+        spectra holds {rxn: spectrum} on each reaction's own energy mesh; reactions with no
+        neutrons are left out. If trim is True, empty bins at either end of each spectrum are
+        dropped. Reactions whose energy ranges overlap or touch are added together on one
+        segment of bins (MCNP needs increasing energies); each segment starts with a zero bin.
+        """
+        width = self.energy_bin_width
+        ranges = []  # (first bin, end bin, spectrum) in units of energy_bin_width from 0 eV
+        for rxn, spectrum in spectra.items():
+            if rxn not in self.reactions_present() or not np.any(spectrum > 0):
+                continue
+            ind_min, ind_max = 0, len(spectrum)
+            if trim:
+                inds = np.nonzero(spectrum)[0]
+                ind_min, ind_max = inds[0], inds[-1] + 1
+            first = int(round(self.neutron_energy_grid[rxn][0] / width))
+            ranges.append((first + ind_min, first + ind_max, spectrum[ind_min:ind_max]))
+
+        groups = []
+        for lo, hi, values in sorted(ranges, key=lambda r: r[0]):
+            if groups and lo <= groups[-1][1]:
+                groups[-1][1] = max(groups[-1][1], hi)
+                groups[-1][2].append((lo, values))
+            else:
+                groups.append([lo, hi, [(lo, values)]])
+
+        si = ""
+        sp = []
+        for lo, hi, parts in groups:
+            combined = np.zeros(hi - lo)
+            for start, values in parts:
+                combined[start - lo : start - lo + len(values)] += values
+            E_min = round(lo * width / MEV, 12)  # MCNP energies are in MeV
+            E_max = round(hi * width / MEV, 12)
+            si += f" {E_min} {hi - lo - 1}i {E_max}"
+            sp = np.append(sp, np.append(0, combined))
+        return si, sp
+
+    def write_mcnp_sdef(
+        self, path, direction="-z", run_info=None, entry_position=None, backstop_position=None
+    ):
+        """Write the MCNP SDEF card (see get_mcnp_sdef) to a text file at path.
+
+        The file is ASCII with Unix (LF) line endings on every platform.
+        """
+        _make_parent_dir(path)
+        with open(path, "w", encoding="ascii", newline="\n") as w:
+            w.write(self.get_mcnp_sdef(direction, run_info, entry_position, backstop_position))

@@ -42,12 +42,12 @@ import h5py
 import numpy as np
 
 # This module imports nothing from beamtarget, so that a copy of it works on its own. The two
-# tables below repeat what it needs from source.py and units.py; tests check they agree.
+# tables below repeat what it needs from sdef.py and units.py; tests check they agree.
 
 # Oldest source.h5 layout this module reads (it needs the placement attributes)
 MIN_FORMAT_VERSION = 6
 
-# The beam directions a case can be run with (source.SDEF_DIRECTIONS), as unit vectors
+# The beam directions a case can be run with (sdef.SDEF_DIRECTIONS), as unit vectors
 DIRECTIONS = {
     "-x": (-1.0, 0.0, 0.0),
     "+x": (1.0, 0.0, 0.0),
@@ -65,7 +65,7 @@ TO_CM_OR_EV = {
 }  # fmt: skip
 
 # A Gaussian beam's radial distribution is tabulated at this many intervals out to its edge
-# (see gaussian_radial_table); the MCNP SDEF card (source.py) uses the same table
+# (see gaussian_radial_table); the MCNP SDEF card (sdef.py) uses the same table
 GAUSSIAN_RADIAL_INTERVALS = 100
 
 

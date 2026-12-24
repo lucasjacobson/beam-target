@@ -19,21 +19,15 @@ import tomllib
 import numpy as np
 
 from .config import DROSG, ConfigError, load_config, resolve_nuclear_data
+from .material import PHASES, POSITION_SUBSTEPS, Material, Region
 from .nuclear import BEAM_NAMES, BEAMS, beam_key
 from .parallel import set_parallel
-from .source import (
-    CODE_URL,
-    PHASES,
-    POSITION_SUBSTEPS,
-    SDEF_DIRECTIONS,
-    STOPPING_POWERS,
-    BeamTarget,
-    Material,
-    Region,
-    get_code_version,
-)
+from .sdef import SDEF_DIRECTIONS
+from .slowing import STOPPING_POWERS
+from .source import BeamTarget
 from .units import DEFAULT_UNITS, from_internal, parse, to_internal, units_of
 from .units import example as example_of
+from .version import CODE_URL, get_code_version
 from .webview import write_surface_page
 
 logger = logging.getLogger(__name__)

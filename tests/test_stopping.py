@@ -4,12 +4,8 @@ import numpy as np
 import pytest
 from conftest import data_path, make_source
 
-from beamtarget.source import (
-    SRIM_STOPPING_FILE,
-    get_atom_density,
-    get_molecule_density,
-    read_srim_h5,
-)
+from beamtarget.material import get_atom_density, get_molecule_density
+from beamtarget.slowing import SRIM_STOPPING_FILE, read_srim_h5
 from beamtarget.units import KEV, TORR, ZERO_CELSIUS
 
 

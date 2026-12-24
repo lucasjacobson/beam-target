@@ -7,7 +7,8 @@ import pytest
 
 from beamtarget import stopping
 from beamtarget.nuclear import BEAMS, atomic_mass
-from beamtarget.source import DEFAULT_DATA_DIR, SRIM_STOPPING_FILE, read_srim_h5
+from beamtarget.slowing import SRIM_STOPPING_FILE, read_srim_h5
+from beamtarget.source import DEFAULT_DATA_DIR
 
 
 @pytest.fixture(scope="module")
