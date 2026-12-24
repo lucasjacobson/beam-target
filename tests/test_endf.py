@@ -691,3 +691,30 @@ def test_total_production_is_not_a_reaction():
     for E in (3.0, 6.0, 10.0):
         reactions = sum(xs(E * 1e6)[0] for xs in channels.values())
         assert x.nonelastic_cross_section(E)[0] == pytest.approx(reactions, rel=1e-6)
+
+
+def thin_solid(atoms, energy_MeV, nuclear_data, beam="proton"):
+    return BeamTarget(
+        name="thin",
+        regions=[Region(Material("thin", "solid", atoms=atoms, density=1.0), length=0.001,
+                        wall_radius=10.0, position_bins=1)],
+        beam_energy_entry=energy_MeV * MEV,
+        beam_current=1 * MILLIAMPERE,
+        beam_radius_entry=0.1,
+        angle_bin_width=10.0,
+        energy_bin_width=0.1 * MEV,
+        beam=beam,
+        nuclear_data=[str(d) for d in nuclear_data],
+    )  # fmt: skip
+
+
+def test_elastic_only_evaluation():
+    """ENDF/B-VIII.1's p + 1H has only elastic scattering: read without error (it stopped the
+    case), and hydrogen in the target changes nothing but the density of the rest."""
+    x = NeutronProduction(ENDFB / "protons" / "p-001_H_001.endf")
+    assert x.elastic_only and x.channels == []
+    assert x.missing_fraction(3.0) == 0 and x.missing_share() == 0
+    assert x.nonelastic_cross_section(3.0)[0] == 0
+    s = thin_solid({"9Be": 1, "1H": 2}, 10.0, [ENDFB])
+    assert list(s.reactions) == ["p9Be_xn"] and s.yield_total > 0
+    assert s.warnings == []

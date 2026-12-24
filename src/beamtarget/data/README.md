@@ -295,8 +295,10 @@ not shipped here, because they are large (TENDL alone is tens of GB). The `nucle
 setting lists the libraries to search, in order: `"drosg"` for the built-in reactions, and
 directories of evaluated files. For each target isotope, the first library with data for the
 beam on it is used, as MCNP searches its xsdir; an evaluation that ends below the beam energy
-is skipped. A recommended order, which keeps the DROSG results for D, T, and ⁷Li and prefers
-evaluations based on measurements to model calculations:
+is skipped, as is one with only elastic scattering (ENDF/B-VIII.1's p + ¹H, p + ³He, and
+α + ⁴He). A recommended order,
+which keeps the DROSG results for D, T, and ⁷Li and prefers evaluations based on measurements to
+model calculations:
 
     nuclear_data = ["drosg", ".../ENDF-B-VIII.1", ".../FENDL-3.2c", ".../TENDL-2025"]
 

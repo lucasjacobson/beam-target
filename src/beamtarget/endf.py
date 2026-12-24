@@ -542,7 +542,8 @@ class NeutronProduction:
     Attributes: beam (BEAMS key), target (Z, A), awr (target mass / neutron mass), awi
     (projectile mass / neutron mass), emax [MeV] (top of the evaluation), channels (list of
     _Channel), nonelastic (Tabulated [b] vs incident energy [eV]), channel_sum (the same,
-    summed over the explicit channels; less than nonelastic if channels are missing), path.
+    summed over the explicit channels; less than nonelastic if channels are missing),
+    elastic_only (whether the file gives elastic scattering and no reactions), path.
     """
 
     def __init__(self, path):
@@ -581,8 +582,10 @@ class NeutronProduction:
             for mt, (_, _, xs) in mf3.items()
             if mt not in (1, 2, 3) and mt not in redundant and mt not in PRODUCTION
         ]
+        self.elastic_only = not parts and 3 not in mf3
         grid = np.unique(np.concatenate([p.x for p in parts])) if parts else np.array([0.0, 1.0])
-        self.channel_sum = Tabulated(grid, sum(p(grid) for p in parts), [len(grid)], [2])
+        total = sum((p(grid) for p in parts), np.zeros(len(grid)))
+        self.channel_sum = Tabulated(grid, total, [len(grid)], [2])
         self.nonelastic = mf3[3][2] if 3 in mf3 else self.channel_sum
 
     def _read_channels(self, mt, lines, mf3):

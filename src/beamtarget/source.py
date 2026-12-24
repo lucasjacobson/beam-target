@@ -1350,7 +1350,9 @@ class BeamTarget:
         no yield in the outputs) for an isotope the targets do not hold.
 
         An evaluation that ends below the beam energy at entry is skipped, and the search goes
-        on to the next library (check_channels warns if no library then covers the isotope).
+        on to the next library (check_channels warns if no library then covers the isotope). So is
+        one with elastic scattering only, such as ENDF/B-VIII.1's p + 1H (which says nothing
+        about reactions, so check_channels treats the isotope as one without an evaluation).
 
         Sets self.reactions ({key: Reaction or EndfReaction}, DROSG reactions first),
         self.reaction_data ({key: description of the data used}) and self.skipped_data.
@@ -1373,6 +1375,8 @@ class BeamTarget:
                     if not path:
                         continue
                     reaction = EndfReaction(path, library=entry)
+                    if reaction.production.elastic_only:
+                        continue
                     if reaction.production.emax < E_entry:  # Ends too low: try the next library
                         self.skipped_data.setdefault(za, []).append(
                             f"{path} (ends at {reaction.production.emax * MEV / KEV:g} keV)"
