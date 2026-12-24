@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import MAX_Z, assert_counts_match, assert_mean_matches, make_source
+from conftest import MAX_Z, STRAGGLED, assert_counts_match, assert_mean_matches, make_source
 
 from beamtarget import Material
 from beamtarget.units import MEV
@@ -155,6 +155,7 @@ CASES = {
         "+z", "entry_position", (0.0, 0.0, 0.0),
     ),
 }  # fmt: skip
+CASES |= {name: (case, "-z", "backstop_position", (0, 0, 0)) for name, case in STRAGGLED.items()}
 
 
 def run_mcnp(directory, sdef, par="n", n=NUM_SAMPLES):

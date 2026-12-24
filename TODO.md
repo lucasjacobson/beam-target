@@ -51,8 +51,6 @@ Checks:
 - [ ] Validate it for deuterons in D/T gas below the first few centimeters. MCNP slows 300 keV
       deuterons much less than ICRU 49 does, so only the shallowest depth could be compared.
       Find out why the two stopping powers differ.
-- [ ] Sample sources made with `straggling = true` in MCNP and OpenMC, as the slow tests do for the
-      others.
 
 Features:
 

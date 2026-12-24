@@ -143,7 +143,7 @@ measurements, and how to choose between libraries.
 
 ## Validation
 
-The test suite (`python -m pytest -m ""`, about 900 tests) checks the physics and the outputs,
+The test suite (`python -m pytest -m ""`, about 940 tests) checks the physics and the outputs,
 including:
 
 - **MCNP and OpenMC sampling:** MCNP and OpenMC sample the generated sources, and the sampled
@@ -162,7 +162,8 @@ including:
   [data README](src/beamtarget/data/README.md#photons-and-light-ions)).
 - **Straggling:** the energy spread agrees with MCNP 6.3's within 3% for protons in beryllium
   (to a third of their energy) and lithium, and with a random walk of single particles. The
-  direction spread is 5–12% narrower than MCNP's, which has the wide-angle tails too.
+  direction spread is 5–12% narrower than MCNP's, which has the wide-angle tails too. MCNP and
+  OpenMC also sample sources with straggling, as above.
 - **Isotope production:** from the ¹⁰⁰Mo(p,2n)⁹⁹ᵐTc cross sections measured by
   [Dellepiane et al.](https://arxiv.org/abs/2610.36949), the ⁹⁹ᵐTc yields they calculated for
   four targets are reproduced within 3%. With an evaluation, the yields are as good as its cross

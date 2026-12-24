@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from scipy.stats import binom, norm
 
-from beamtarget import BeamTarget, Region
+from beamtarget import BeamTarget, Material, Region
 from beamtarget.config import ConfigError, config_path, load_config
 from beamtarget.material import dt_gas
 from beamtarget.source import DEFAULT_DATA_DIR
@@ -141,6 +141,27 @@ def make_source(**overrides):
 def mixed_source():
     """A 50/50 D/T case, shared by tests that only read its results."""
     return make_source()
+
+
+# Sources with straggling, for the MCNP and OpenMC sampling tests: make_source overrides
+_BARE = dict(beam="proton", pressure=[None], temperature=[None], divergence=[0.0], straggling=True)
+STRAGGLED = {
+    # A diverging beam in gas: its directions are spread by the divergence and by scattering
+    "DT50_straggling": dict(straggling=True),
+    # A thin film, which the beam leaves with a spread of energies
+    "lithium_straggling": _BARE | dict(
+        material=Material("7Li", "solid", atoms={"7Li": 1}, density=0.534), length=[1e-3],
+        beam_energy_entry=2500.0, position_bins=[5], position_substeps=[4],
+    ),
+    # A beam that stops: the spreads are largest at the end of its range (0.23 cm), beyond which
+    # some position bins hold few particles or none
+    "p_Be_straggling": _BARE | dict(
+        material=Material("Be", "solid", atoms={"Be": 1}, density=1.848), length=[0.3],
+        beam_energy_entry=18000.0, position_bins=[15], position_substeps=[10],
+        energy_bin_width=0.1,
+        nuclear_data=["drosg", str(REPO_DIR / "tests" / "data" / "endf" / "ENDF-B-VIII.1")],
+    ),
+}  # fmt: skip
 
 
 # --- Statistical checks of sampled source particles (OpenMC and MCNP sampling tests) ---------

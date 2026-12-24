@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import MAX_Z, assert_counts_match, assert_mean_matches, make_source
+from conftest import MAX_Z, STRAGGLED, assert_counts_match, assert_mean_matches, make_source
 
 openmc = pytest.importorskip("openmc")
 try:
@@ -22,6 +22,7 @@ except (ImportError, OSError):  # No compiled library
 
 from beamtarget import Material  # noqa: E402
 from beamtarget.openmc_source import get_openmc_sources  # noqa: E402
+from beamtarget.plots import sum_on_common_grid  # noqa: E402
 
 # Slow: skipped by default; run with pytest -m slow (see pyproject.toml)
 pytestmark = pytest.mark.slow
@@ -88,14 +89,20 @@ def h5_path(tmp_path_factory, mixed_source):
     return path
 
 
-@pytest.fixture(scope="module", params=list(PLACEMENTS))
+@pytest.fixture(scope="module", params=[*PLACEMENTS, *STRAGGLED])
 def sampled(request, h5_path, mixed_source, tmp_path_factory):
-    """Particles sampled by OpenMC for one placement, in beam coordinates: distance along the
-    beam from the entry point, distance from the axis, cosine of the direction with the beam,
-    energy, and the unit vectors of position and direction across the axis."""
-    kwargs, axis, (end, point) = PLACEMENTS[request.param]
+    """Particles sampled by OpenMC for one placement of mixed_source, or for a source with
+    straggling, in beam coordinates: distance along the beam from the entry point, distance from
+    the axis, cosine of the direction with the beam, energy, and the unit vectors of position and
+    direction across the axis."""
+    s = mixed_source
+    if request.param in STRAGGLED:
+        s = make_source(**STRAGGLED[request.param])
+        h5_path = tmp_path_factory.mktemp("straggled") / "source.h5"
+        s.write_hdf5(h5_path, direction="-z", backstop_position=[0.0, 0.0, 0.0])
+    kwargs, axis, (end, point) = PLACEMENTS.get(request.param, PLACEMENTS["case"])
     axis = np.array(axis, dtype=float) / np.linalg.norm(axis)
-    L = mixed_source.x_grid_out[-1]
+    L = s.x_grid_out[-1]
     entry = np.array(point, dtype=float) - (L * axis if end == "backstop" else 0)
     sources = get_openmc_sources(h5_path, **kwargs)
     r, u, E = sample(tmp_path_factory.mktemp(request.param), sources)
@@ -107,6 +114,7 @@ def sampled(request, h5_path, mixed_source, tmp_path_factory):
     u_across = u - mu[:, None] * axis
     return {
         "name": request.param,
+        "source": s,
         "along": along,
         "rho": rho,
         "mu": mu,
@@ -178,10 +186,10 @@ def test_photon_source(tmp_path):
         assert_counts_match(counts, by_angle[k, lines], f"energies in angle bin {k}")
 
 
-def test_positions_along_the_beam(sampled, mixed_source):
+def test_positions_along_the_beam(sampled):
     """Every particle lies on the segment from the entry point to the backstop, and the
     numbers per position bin follow the axial profile."""
-    s = mixed_source
+    s = sampled["source"]
     along = sampled["along"]
     outside = np.sum((along < 0) | (along > s.x_grid_out[-1]))
     assert outside == 0, f"{sampled['name']}: {outside} particles off the beam segment"
@@ -190,13 +198,15 @@ def test_positions_along_the_beam(sampled, mixed_source):
     assert_counts_match(counts, axial, f"{sampled['name']}: axial profile")
 
 
-def test_radius_and_azimuth(sampled, mixed_source):
+def test_radius_and_azimuth(sampled):
     """Within each position bin, particles fill a disc of the beam edge radius uniformly in
     area (rho^2 / R^2 uniform on [0, 1]), at every azimuth around the axis."""
-    s = mixed_source
+    s = sampled["source"]
     i, _ = _bins(s, sampled)
     for k in range(s.position_bins_total):
         in_bin = i == k
+        if not np.any(in_bin):  # Past where the beam stops (the axial profile covers that)
+            continue
         R = s.radius_mids_out[k]
         rho = sampled["rho"][in_bin]
         assert np.all(rho <= R * (1 + 1e-9)), f"{sampled['name']}: outside the beam radius"
@@ -207,10 +217,10 @@ def test_radius_and_azimuth(sampled, mixed_source):
         assert np.all(np.abs(mean) < MAX_Z * np.sqrt(0.5 / n)), f"{sampled['name']}: {key}"
 
 
-def test_angles_and_their_correlation_with_position(sampled, mixed_source):
+def test_angles_and_their_correlation_with_position(sampled):
     """The emission angle from the beam direction follows the angular distribution, and the
     joint (position, angle) distribution matches the source bin by bin."""
-    s = mixed_source
+    s = sampled["source"]
     i, j = _bins(s, sampled)
     joint = np.zeros((s.position_bins_total, s.num_angle_bins_out))
     np.add.at(joint, (i, j), 1)
@@ -219,12 +229,12 @@ def test_angles_and_their_correlation_with_position(sampled, mixed_source):
     assert_counts_match(joint, expected, f"{sampled['name']}: position x angle")
 
 
-def test_energies_and_their_correlation(sampled, mixed_source):
+def test_energies_and_their_correlation(sampled):
     """The energy spectrum matches bin by bin (no particles outside the filled bins, so the
     histogram is not smeared or shifted), and the mean energy in each angle bin and in each
     position bin matches the source (the energy keeps its correlation with angle and
     position)."""
-    s = mixed_source
+    s = sampled["source"]
     grid, by_angle = s.neutrons_by_angle_and_energy()
     counts, _ = np.histogram(sampled["E"], grid)
     spectrum = sum(np.sum(by_angle[rxn], 0) for rxn in s.reactions)
@@ -243,6 +253,8 @@ def test_energies_and_their_correlation(sampled, mixed_source):
             }
             w = {rxn: np.sum(weights[rxn], 0) for rxn in s.reactions}  # Per energy bin
             total = sum(np.sum(w[rxn]) for rxn in s.reactions)
+            if not np.any(index == k):  # Too few there (the counts per bin cover that)
+                continue
             mean = sum(np.sum(w[rxn] * mids[rxn]) for rxn in s.reactions) / total
             second = sum(np.sum(w[rxn] * (mids[rxn] ** 2 + width**2 / 12)) for rxn in s.reactions)
             variance = second / total - mean**2
@@ -252,13 +264,47 @@ def test_energies_and_their_correlation(sampled, mixed_source):
             )  # fmt: skip
 
 
-def test_checks_detect_a_wrong_axis(sampled, mixed_source):
+def test_checks_detect_a_wrong_axis(sampled):
     """The checks have the power to catch a mistake: read along the opposite axis, the same
     particles fail the angular distribution."""
-    s = mixed_source
+    s = sampled["source"]
     flipped = {**sampled, "mu": -sampled["mu"]}
     _, j = _bins(s, flipped)
     counts = np.bincount(j, minlength=s.num_angle_bins_out)
     expected = sum(np.sum(s.neutrons[rxn], (0, 2)) for rxn in s.reactions)
     with pytest.raises(AssertionError):
         assert_counts_match(counts, expected, "flipped")
+
+
+def joint_energies(s, sampled, index, axis):
+    """Particles per (position or angle bin, energy bin): sampled, and those of the source (axis:
+    the one of (position, angle, energy) summed over)."""
+    grid, expected = sum_on_common_grid(
+        [s.neutron_energy_grid[rxn] for rxn in s.reactions],
+        [np.sum(s.neutrons[rxn], axis) for rxn in s.reactions],
+    )
+    k = np.searchsorted(grid, sampled["E"], side="right") - 1
+    counts = np.zeros(expected.shape)
+    np.add.at(counts, (index, k), 1)
+    return counts, expected
+
+
+def test_energies_in_each_angle_and_position_bin(sampled):
+    """The joint (angle, energy) and (position, energy) distributions match bin by bin. This is
+    where straggling shows: it hardly changes the sums over position and angle."""
+    s = sampled["source"]
+    i, j = _bins(s, sampled)
+    for name, index, axis in (("angle", j, 0), ("position", i, 1)):
+        counts, expected = joint_energies(s, sampled, index, axis)
+        assert_counts_match(counts, expected, f"{sampled['name']}: {name} x energy")
+
+
+@pytest.mark.parametrize("sampled", list(STRAGGLED), indirect=True)
+def test_checks_detect_straggling(sampled):
+    """The checks have the power to tell: particles of a source with straggling do not match the
+    same source calculated without it."""
+    without = make_source(**STRAGGLED[sampled["name"]] | dict(straggling=False))
+    i, _ = _bins(without, sampled)
+    counts, expected = joint_energies(without, sampled, i, 1)
+    with pytest.raises(AssertionError):
+        assert_counts_match(counts, expected, "without straggling")
