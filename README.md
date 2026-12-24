@@ -196,7 +196,13 @@ including:
 
 Run the tests with `python -m pytest`: in parallel, and without the slow ones (MCNP and OpenMC
 sampling, convergence, and regression), about 20 s on 16 cores. `python -m pytest -m slow` runs
-those alone (about a minute), and `python -m pytest -m ""` runs everything. Format and lint
+those alone (one to two minutes), and `python -m pytest -m ""` runs everything. Tests that need
+full nuclear-data libraries find them in your configuration file (see the
+[data README](src/beamtarget/data/README.md#evaluated-nuclear-data-libraries-nuclear_data)) and
+are skipped without them: every library named there is read (a sample of TENDL), and two look for
+the names `endfb81` and `fendl32c` (or the directories in `BEAM_TARGET_ENDFB_DIR` and
+`BEAM_TARGET_FENDL_DIR`). One more needs all five TENDL-2025 variants of p + ⁹Be and d + ⁹Be, in
+the directory named by `BEAM_TARGET_TENDL_VARIANTS_DIR`. Format and lint
 with `ruff format` and `ruff check` (settings in `pyproject.toml`). The naming conventions used in the code are at the top of
 [`source.py`](src/beamtarget/source.py).
 [`scripts/make_icru49_tables.py`](scripts/make_icru49_tables.py) and

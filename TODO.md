@@ -6,12 +6,6 @@ first in each list. What the code leaves out on purpose is described under
 
 ## Tests
 
-- [ ] Add a slow test that reads every file of the installed libraries. It would have found
-      the files that used to stop a case.
-- [ ] Make the three tests that need full libraries easier to run. They are skipped unless
-      `BEAM_TARGET_ENDFB_DIR`, `BEAM_TARGET_FENDL_DIR`, and `BEAM_TARGET_TENDL_VARIANTS_DIR` are
-      set, which the README doesn't mention. All three pass with them set.
-- [ ] Add Python 3.14 to the GitHub tests, which stop at 3.13.
 - [ ] Run the OpenMC sampling tests on GitHub. The MCNP and OpenMC sampling tests only run on
       machines that have those codes.
 - [ ] Turn more of the MCNP yield comparisons into tests. Only protons and deuterons on beryllium

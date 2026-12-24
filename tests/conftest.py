@@ -7,16 +7,39 @@ import numpy as np
 import pytest
 
 from beamtarget import BeamTarget, Region
+from beamtarget.config import ConfigError, config_path, load_config
 from beamtarget.source import DEFAULT_DATA_DIR, dt_gas
 from beamtarget.units import to_internal
 
 REPO_DIR = Path(__file__).resolve().parents[1]
+
+# The user's own configuration file, for local_library only. Kept in the environment because
+# pytest-xdist's workers start after BEAM_TARGET_CONFIG is replaced below, and inherit it.
+USER_CONFIG = os.environ.setdefault("BEAM_TARGET_TESTS_USER_CONFIG", config_path())
 
 # Ignore the user's own configuration file (their nuclear-data libraries), so the results do
 # not depend on the machine: point it at a file that does not exist. Set before any source is
 # made; tests of the configuration set it themselves (monkeypatch).
 os.environ["BEAM_TARGET_CONFIG"] = str(REPO_DIR / "tests" / "no-user-config.toml")
 EXAMPLE_INPUT = REPO_DIR / "examples" / "generic.toml"
+
+
+def user_libraries():
+    """{name: directory} of the full nuclear-data libraries in the user's configuration file
+    that exist on this machine (empty without the file, as on GitHub)."""
+    try:
+        libraries = load_config(USER_CONFIG)["libraries"]
+    except ConfigError:
+        return {}
+    return {name: Path(d) for name, d in libraries.items() if os.path.isdir(d)}
+
+
+def local_library(variable, name=None):
+    """A full library on this machine (None if there is none), for the few tests that need
+    files not bundled in tests/data/endf: the directory in an environment variable, or else
+    the library called name in the user's configuration file."""
+    value = os.environ.get(variable)
+    return Path(value) if value else user_libraries().get(name)
 
 
 def data_path(fname):

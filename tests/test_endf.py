@@ -8,7 +8,7 @@ from pathlib import Path
 import h5py
 import numpy as np
 import pytest
-from conftest import channel_warnings
+from conftest import channel_warnings, local_library
 from regression_cases import unpacked_library
 
 from beamtarget import BeamTarget, Material, Region, endf, load_input
@@ -231,13 +231,6 @@ def test_choose_variant_raises_if_no_variant_can_be_read(tmp_path, monkeypatch):
     monkeypatch.setattr(endf, "load_evaluation", lambda path: _Variant(None))
     with pytest.raises(NotImplementedError):
         choose_variant(paths, 40)
-
-
-def local_library(variable):
-    """A full library on this machine, from an environment variable (None if it is not set):
-    a few tests need files that are not bundled in tests/data/endf."""
-    value = os.environ.get(variable)
-    return Path(value) if value else None
 
 
 # The TENDL-2025 variant files (standard, -mt, -s60, -s20, -s0) of p + 9Be and d + 9Be
@@ -467,7 +460,7 @@ def test_invalid_configuration(tmp_path, monkeypatch, text, message):
 # --- Lab-frame tables (LAW=7), from the bundled FENDL-3.2c files ---------------------------
 
 # A full FENDL-3.2c library, for the few files not bundled (d + 238U)
-FENDL_FULL = local_library("BEAM_TARGET_FENDL_DIR")
+FENDL_FULL = local_library("BEAM_TARGET_FENDL_DIR", "fendl32c")
 
 
 @pytest.fixture(scope="module")
@@ -570,12 +563,12 @@ def test_better_evaluation_named_for_open_channels(tmp_path, monkeypatch, fendl)
 
 
 # A full ENDF/B-VIII.1 library (the bundled one has no p + 7Li)
-ENDFB_FULL = local_library("BEAM_TARGET_ENDFB_DIR")
+ENDFB_FULL = local_library("BEAM_TARGET_ENDFB_DIR", "endfb81")
 
 
 @pytest.mark.skipif(
     not (ENDFB_FULL and find_evaluation(ENDFB_FULL, "p", (3, 7))),
-    reason="BEAM_TARGET_ENDFB_DIR (a full ENDF/B-VIII.1 library) not set",
+    reason="no full ENDF/B-VIII.1 library (endfb81, or BEAM_TARGET_ENDFB_DIR)",
 )
 def test_no_better_evaluation_from_two_body_levels_only():
     """ENDF/B-VIII.1's p + 7Li gives only the two levels the built-in data have (MT=50, 51),
@@ -652,7 +645,7 @@ def test_fission_neutrons_from_fendl_protons(fendl):
 
 @pytest.mark.skipif(
     not (FENDL_FULL and (FENDL_FULL / "deuteron").is_dir()),
-    reason="BEAM_TARGET_FENDL_DIR (a full FENDL-3.2c library) not set",
+    reason="no full FENDL-3.2c library (fendl32c, or BEAM_TARGET_FENDL_DIR)",
 )
 def test_fission_warning_for_an_evaluation_without_fission():
     """FENDL-3.2c's d + 238U (TENDL-2011) has no fission channel: warned about."""
