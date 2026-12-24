@@ -25,9 +25,6 @@ What the code leaves out on purpose is described under
 
 Checks:
 
-- [ ] Warn about, or pass over, evaluations whose photons are placeholders near 0 keV: many of
-      TENDL-2025's for light targets below about 20 MeV, and FENDL-3.2c's d + ¹⁹⁷Au (see the data
-      README). The code reads them as real photons.
 - [ ] Compare the photon yields of ⁹Be (3.56 MeV) and of heavier targets with measurements. Those of
       Li, B, C, F, Na, Mg, Al, Si, and P are done: the evaluations are often far off.
 - [ ] Explain why MCNP makes 5% more helions than this code for 2.4 MeV p + ⁶Li (2.5 standard

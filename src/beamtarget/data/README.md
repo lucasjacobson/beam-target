@@ -577,10 +577,20 @@ non-elastic one of ¹²C (0.40 b).
 So the photon yields are as good as the evaluation: within about 20% at best, and off by several times,
 or missing, for some light targets. Compare the libraries, and check the lines that matter.
 
-**TENDL-2025's photons are unusable for many light targets below about 20 MeV.** Its files give the
+**TENDL-2025 has no usable photons for many light targets below about 20 MeV.** Its files give the
 lines of ¹²C(p,p′), among others, no intensity, and put all the photons in a placeholder bin from
-0 to about 1.5 keV instead of at 4.44 MeV. The code reads them as they are, so the number of photons looks
-right and their energy is nearly zero. For protons, over 90% of the photons are such placeholders
+0 to about 1.5 keV instead of at 4.44 MeV. The code leaves these placeholders out (a spectrum of one
+bin up to at most 2 keV, with no lines), so those photons are missing instead of being near 0 keV:
+
+- Next to a real spectrum, the placeholder is replaced by that one: many files have one at a reaction's
+  threshold only.
+- If over half of an evaluation's reactions at the beam energy at entry have only placeholders, the next
+  library in `nuclear_data` with photons for the target is used, and a warning says so.
+- Otherwise a warning gives the share of the reactions, over the energies the beam has in the target,
+  whose photons are left out.
+
+With TENDL-2025 alone, protons on thick ¹²C then give almost no photons up to 20 MeV; list
+FENDL-3.2c or ENDF/B-VIII.1 before or after it to get the 4.44 MeV line. For protons, over 90% of the photons are such placeholders
 for ⁹Be, ¹⁹F, and ²⁷Al at 4 MeV and ¹²C and ¹⁶O at 10 MeV; for alphas at 4 MeV, for about half of
 60 files sampled. In FENDL-3.2c, d + ¹⁹⁷Au has the same.
 

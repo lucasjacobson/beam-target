@@ -226,7 +226,9 @@ including:
   particles made by the beam's nuclear reactions are included: not decay photons,
   bremsstrahlung, atomic x-rays, or elastically scattered beam particles, nor the photons that
   neutrons make in the target (the transport code's job). Many evaluations give no photons,
-  ENDF/B-VIII.1's for alphas and for most light targets among them; a warning says so.
+  ENDF/B-VIII.1's for alphas and for most light targets among them; a warning says so. TENDL-2025
+  has only placeholders near 0 keV for many light targets below about 20 MeV: these are left out,
+  and another library in `nuclear_data` is used where it has photons, with a warning.
 - **Position mesh:** the beam is followed in `position_substeps` steps (default 10) across
   each position bin, and its energy is taken at the middle of each step. A warning names any
   region where the steps are too long: where the two-body neutron lines of neighboring steps

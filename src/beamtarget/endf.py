@@ -36,6 +36,10 @@ photon data (MF=12 to 15), what the two charged-particle files that have it use 
 anything else refused: isotropic photons given by their multiplicities, as discrete lines or
 as the photon of a radiative capture (see ParticleProduction._read_multiplicities).
 
+Where TALYS has no photon energies, TENDL-2025 (and a few other files) puts all the photons of a
+channel in one bin from 0 to about 1.5 keV and gives its lines no intensity. These placeholders are left out
+(see _drop_placeholders), so those photons are missing instead of having wrong energies.
+
 Between tabulated incident energies, distributions are mixed linearly (INT=2) or by unit base
 (INT=22: each stretched to the outgoing-energy range at the wanted energy). Continuum (LAW=1)
 distributions are always mixed by unit base, even where the evaluation gives INT=2, as MCNP
@@ -126,6 +130,10 @@ EJECTILES = {
 # Photon lines in a lumped channel (MT=5) that only one reaction with one ejectile can make:
 # (beam, target, line [MeV]): ejectile. The 0+ level of 6Li at 3.563 MeV, from 9Be(p,a)
 LUMPED_LINES = {("p", (4, 9), 3.563): "alpha"}
+# A photon distribution whose whole continuum is one bin up to at most this energy [MeV], and whose
+# lines have at most this probability in all, is a placeholder for data the evaluation does not
+# have (see _drop_placeholders). In TENDL-2025 the bin is 0 to 1.5 keV and the lines have none
+PLACEHOLDER_TOP, PLACEHOLDER_LINES = 2e-3, 1e-3
 # Two-body channels to the ground state of the residual nucleus, which emit no photons
 GROUND_STATES = (50, 600, 650, 700, 750, 800)
 # Total production of neutrons, photons, p, d, t, 3He, and alphas (MT=201-207): sums over the
@@ -242,6 +250,22 @@ class Tabulated:
         res = np.where(x == self.x[-1], self.y[-1], res)
         out[inside] = res[inside]
         return out
+
+
+class _Gapped:
+    """A Tabulated that is zero within gaps, [(low, high)]: from each low up to, not including, its
+    high."""
+
+    def __init__(self, table, gaps):
+        self.table = table
+        self.gaps = gaps
+
+    def __call__(self, x):
+        x = np.atleast_1d(np.asarray(x, dtype=float))
+        inside = np.zeros(x.shape, dtype=bool)
+        for low, high in self.gaps:
+            inside |= (x >= low) & (x < high)
+        return np.where(inside, 0.0, self.table(x))
 
 
 def _sections(path):
@@ -502,6 +526,40 @@ class _Continuum:
         """Highest energy of the continuum, which unit base stretches (0 for lines alone)."""
         return self.energies[-1] if len(self.energies) else 0.0
 
+    @property
+    def is_placeholder(self):
+        """Whether these photons are a placeholder near 0 keV (see PLACEHOLDER_TOP)."""
+        if len(self.energies) != 2 or self.top > PLACEHOLDER_TOP:
+            return False
+        return self.lines is None or np.sum(self.lines.f0) <= PLACEHOLDER_LINES
+
+
+def _drop_placeholders(incident, dists, unit_base):
+    """Leave out the placeholders among a photon product's distributions (_Continuum) at incident
+    energies [MeV]. Returns the three without them, and the gaps, [(low, high)] [MeV], where
+    only placeholders were given, so the photons are not known.
+
+    Next to a real distribution, that one holds up to the placeholder: many evaluations have one
+    at the threshold, where there are no photons yet. Between two placeholders, before one
+    that starts the data and is followed by another, and after one that ends them, is a gap.
+    """
+    bad = np.array([d.is_placeholder for d in dists])
+    if not bad.any():
+        return incident, dists, unit_base, []
+    if bad.all():
+        return incident, dists, unit_base, [(0.0, np.inf)]
+    gaps = []
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], bad.astype(int), [0]))))
+    for first, end in zip(edges[::2], edges[1::2]):  # Each run of placeholders
+        low = 0.0 if first == 0 else incident[first]
+        high = np.inf if end == len(bad) else incident[end - 1]
+        if high > low and not (first == 0 and end == 1):
+            gaps.append((float(low), float(high)))
+    kept = np.flatnonzero(~bad)
+    if not isinstance(unit_base, bool):  # The code of the interval that starts at each
+        unit_base = unit_base[kept[:-1]]
+    return incident[kept], [dists[i] for i in kept], unit_base, gaps
+
 
 class _TwoBody:
     """LAW=2 at one incident energy: the CM angular distribution of the neutron, as Legendre
@@ -618,6 +676,7 @@ class _Channel:
         self.unit_base = unit_base
         self.q = q  # QI [MeV], for two-body channels
         self.partner = None  # For photons: the channel's LAW=2 (incident, distributions)
+        self.gaps = []  # For photons: beam energies [(low, high)] [MeV] with only placeholders
 
     def production(self, E):
         """Production cross section [b] at incident energy E [MeV]."""
@@ -796,7 +855,13 @@ class ParticleProduction:
                     f"{self.path}: MT={mt} {self.particle.plural} use LAW={law}; only LAW=1, 2, "
                     "3, 4 (with its two-body partner), 6 and 7 are supported"
                 )
+            gaps = []
+            if law == 1 and self.particle.name == "photon":
+                incident, dists, unit_base, gaps = _drop_placeholders(incident, dists, unit_base)
+                if gaps:
+                    yield_ = _Gapped(yield_, [(a * 1e6, b * 1e6) for a, b in gaps])
             channels.append(_Channel(mt, law, xs, yield_, frame, incident, dists, unit_base, q=qi))
+            channels[-1].gaps = gaps
         if self.particle.name == "photon" and mt in EJECTILES and two_body_at is not None:
             incident, dists, _ = self._read_partner(r, mt, partner_law, two_body_at)
             for channel in channels:
@@ -1048,6 +1113,30 @@ class ParticleProduction:
             for mt, xs in self.parts.items()
             if mt not in giving and mt not in GROUND_STATES
         ) / float(total)
+
+    def placeholder_fraction(self, E, E_min=None):
+        """Fraction of the non-elastic cross section at E [MeV], or integrated from E_min to E, in
+        channels whose photons are only placeholders there, and so left out (see
+        _drop_placeholders), not counting those to the ground state (GROUND_STATES)."""
+        gaps = {c.mt: c for c in self.channels if c.gaps and c.mt not in GROUND_STATES}
+        if not gaps:
+            return 0.0
+        if E_min is None or E_min >= E:
+            energies, weights = np.array([float(E)]), np.ones(1)
+        else:
+            edges = np.linspace(E_min, E, 401)
+            energies, weights = (edges[:-1] + edges[1:]) / 2, np.diff(edges)
+        total = np.sum(self.nonelastic(energies * 1e6) * weights)
+        if total <= 0:
+            return 0.0
+        dropped = 0.0
+        for channel in gaps.values():
+            inside = np.zeros(len(energies), dtype=bool)
+            for low, high in channel.gaps:
+                inside |= (energies >= low) & (energies < high)
+            dropped += np.sum(channel.xs(energies * 1e6) * weights * inside)
+        # The channels can add up to more than the total where it is interpolated near thresholds
+        return min(1.0, float(dropped / total))
 
     def missing_share(self, E_max=None):
         """Share of the non-elastic cross section not covered by the explicit channels,

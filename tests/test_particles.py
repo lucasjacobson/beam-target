@@ -7,7 +7,14 @@ from conftest import assert_counts_match
 from regression_cases import BE, C12, LI7, LIBRARIES, W184, unpacked_library
 
 from beamtarget import BeamTarget, Region, endf, load_input, openmc_source, run_case
-from beamtarget.endf import GROUND_STATES, ParticleProduction, _Channel, _Continuum, _Recoil
+from beamtarget.endf import (
+    GROUND_STATES,
+    ParticleProduction,
+    _Channel,
+    _Continuum,
+    _drop_placeholders,
+    _Recoil,
+)
 from beamtarget.material import dt_gas
 from beamtarget.nuclear import PARTICLES, nuclear_mass, two_body_energy_range
 from beamtarget.plots import _plot_label
@@ -238,6 +245,50 @@ def test_silent_fraction(library):
     assert x.silent_fraction(18.0) == pytest.approx(levels / float(x.nonelastic(18e6)[0]))
 
 
+def test_placeholder_photons_are_left_out():
+    """A spectrum of one bin near 0 keV with no lines is a placeholder: next to a real one, that
+    one is used instead; elsewhere the photons are not known."""
+    none = np.empty((2, 0))
+    fake = _Continuum(np.array([0.0, 1.5e-3]), np.array([1 / 1.5e-3, 0.0]), 1, "isotropic", none)
+    real, other = isotropic_line(4.44), isotropic_line(1.0)
+    with_lines = _Continuum(fake.energies, fake.f0, 1, "isotropic", none, real.lines)
+    assert fake.is_placeholder
+    assert not (real.is_placeholder or with_lines.is_placeholder)
+
+    def drop(*dists, unit_base=True):
+        incident = np.arange(1.0, len(dists) + 1)
+        incident, dists, unit_base, gaps = _drop_placeholders(incident, list(dists), unit_base)
+        return list(incident), dists, unit_base, gaps
+
+    assert drop(real, other) == ([1, 2], [real, other], True, [])
+    assert drop(fake, real, other) == ([2, 3], [real, other], True, [])  # At the threshold
+    assert drop(fake, fake, real)[0::3] == ([3], [(0, 2)])
+    assert drop(real, fake, other)[0::3] == ([1, 3], [])
+    assert drop(real, fake, fake, other)[0::3] == ([1, 4], [(2, 3)])
+    assert drop(real, fake)[0::3] == ([1], [(2, np.inf)])
+    assert drop(fake, fake)[3] == [(0, np.inf)]
+    codes = drop(real, fake, other, real, unit_base=np.array([1, 22, 2]))[2]
+    assert list(codes) == [1, 2]
+
+
+def test_placeholder_photons_of_an_evaluation(library):
+    """TENDL-2025's helion + 7Li gives 7Li(h,n) no photon energies up to 7 MeV."""
+    x = ParticleProduction(f"{library(TENDL)}/h/h-Li007.tendl", "photon")
+    (channel,) = (c for c in x.channels if c.mt == 4)
+    assert channel.gaps == [(0.0, 7.0)]
+    assert channel.production(6.9) == 0 < channel.production(7.0)
+    assert channel.xs(6.9e6)[0] > 0
+    assert 0.6 < x.placeholder_fraction(5.0) < 0.8
+    assert 0 < x.placeholder_fraction(15.0, 5.0) < x.placeholder_fraction(5.0)
+    assert x.placeholder_fraction(40.0) == 0
+    edges = np.linspace(0, 30, 15001)  # 2 keV
+    spectrum, total = x.lab_spectrum(5.0, [0, 180], edges)
+    assert spectrum.sum() == pytest.approx(total)
+    assert spectrum[0, 0] < 1e-3 * total
+    neutrons = ParticleProduction(f"{library(TENDL)}/h/h-Li007.tendl")
+    assert neutrons.placeholder_fraction(5.0) == 0
+
+
 # --- Cases -----------------------------------------------------------------------------------
 
 
@@ -326,6 +377,25 @@ def test_first_evaluation_with_the_particle_is_used(library, tmp_path):
     assert any("not supported" in w and "LO=2" in w and "TENDL-2025" in w for w in s.warnings)
     s = thick(LI7, "helion", 15.0, [library(ENDFB), library(TENDL)], "photon")
     assert next(iter(s.reactions.values())).path.endswith("h-003_Li_007.endf")
+
+
+def test_evaluation_with_placeholder_photons(library):
+    """An evaluation with placeholders for most photons is passed over if another library has
+    some, and else used without them; both with a warning."""
+    s = thick(LI7, "helion", 5.0, [library(TENDL), library(ENDFB)], "photon")
+    assert next(iter(s.reactions.values())).path.endswith("h-003_Li_007.endf")
+    (message,) = (w for w in s.warnings if "placeholders" in w)
+    assert "h-Li007.tendl" in message and "is used instead" in message
+    s = thick(LI7, "helion", 5.0, [library(TENDL)], "photon")
+    assert next(iter(s.reactions.values())).path.endswith("h-Li007.tendl")
+    (message,) = (w for w in s.warnings if "placeholders" in w)
+    assert "they are left out" in message
+    # At 15 MeV most reactions have photons, but not as the beam slows down
+    s = thick(LI7, "helion", 15.0, [library(TENDL), library(ENDFB)], "photon")
+    assert next(iter(s.reactions.values())).path.endswith("h-Li007.tendl")
+    assert any("they are left out" in w for w in s.warnings)
+    s = thick(LI7, "helion", 15.0, [library(TENDL)], "neutron")
+    assert not any("placeholders" in w for w in s.warnings)
 
 
 def test_photon_lines_from_multiplicities():

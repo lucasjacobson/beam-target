@@ -22,6 +22,9 @@ ENDF_MISSING_WARNING = 0.01
 # Warn if the products of more than this fraction of an evaluation's reactions are not known (see
 # calculate_isotopes)
 ISOTOPE_MISSING_WARNING = 0.05
+# Go on to the next library if more than this fraction of an evaluation's reactions at the beam
+# energy at entry have only placeholders for photons (see endf.ParticleProduction)
+PLACEHOLDER_MAX = 0.5
 # Targets from thorium (Z = 90) up can fission: warn unless their evaluation gives fission
 # (MT=18) neutrons explicitly
 FISSION_MIN_Z = 90
@@ -112,7 +115,10 @@ class ReactionData:
         For a particle other than neutrons, "drosg" gives nothing, and an evaluation without
         that particle is passed over too. If every evaluation of an isotope lacks it, the first
         is still used, for its non-elastic cross section (the loss of beam particles), and
-        yields none; check_channels warns.
+        yields none; check_channels warns. An evaluation with only placeholders for the photons of
+        over PLACEHOLDER_MAX of its reactions at the beam energy at entry is passed over in the same
+        way, but used, for the photons it does give, if no other library has any
+        (check_placeholders warns).
 
         An evaluation that ends below the beam energy at entry is skipped, and the search goes
         on to the next library (check_channels warns if no library then covers the isotope). So is
@@ -134,9 +140,11 @@ class ReactionData:
         claimed = {}  # (Z, A) -> DROSG or EndfReaction
         self.skipped_data = {}  # (Z, A) -> evaluations skipped for ending below the beam energy
         self.unread_data = {}  # (Z, A) -> evaluations passed over for not giving the particle
+        self.placeholder_data = {}  # (Z, A) -> evaluations passed over for placeholder photons
         self.unsupported_data = {}  # (Z, A) -> why each evaluation that cannot be read was skipped
         for za in present:
             without = None  # The first evaluation that does not give the particle
+            poor = None  # The first with placeholders for most of its photons
             for entry in self.nuclear_data:
                 if entry == DROSG:
                     if any(r.target == za for r in drosg):
@@ -163,11 +171,15 @@ class ReactionData:
                         self.unread_data.setdefault(za, []).append(why)
                         without = without or reaction
                         continue
+                    if reaction.production.placeholder_fraction(E_entry) > PLACEHOLDER_MAX:
+                        self.placeholder_data.setdefault(za, []).append(path)
+                        poor = poor or reaction
+                        continue
                     claimed[za] = reaction
                     break
             else:
-                if without is not None:
-                    claimed[za] = without
+                if poor is not None or without is not None:
+                    claimed[za] = poor or without
 
         self.reactions = {}
         self.reaction_data = {}
@@ -350,6 +362,38 @@ class ReactionData:
             + "; ".join(reasons)
             for za, reasons in sorted(self.unsupported_data.items())
         ]
+
+    def check_placeholders(self):
+        """Warn where photons are missing because an evaluation has only placeholders near 0 keV for
+        them (see endf.ParticleProduction): more than ENDF_MISSING_WARNING of its reactions between
+        the beam's energies at entry and at the end of the target, or an evaluation passed over
+        for that (see select_reactions)."""
+        E, E_end = self.beam_energy_entry / MEV, self.beam_energy_grid[-1] / MEV
+        messages = []
+        for reaction in self.reactions.values():
+            if not isinstance(reaction, EndfReaction):
+                continue
+            passed_over = [
+                path for path in self.placeholder_data.get(reaction.target, [])
+                if path != reaction.path
+            ]  # fmt: skip
+            if passed_over:
+                messages.append(
+                    f"{', '.join(os.path.basename(path) for path in passed_over)} has only "
+                    f"placeholders near 0 keV for most photons of {reaction.label} at {E * 1e3:g} "
+                    f"keV, so {self.reaction_data[reaction.key]} is used instead"
+                )
+            share = reaction.production.placeholder_fraction(E, E_end)
+            if share > ENDF_MISSING_WARNING:
+                messages.append(
+                    f"the {reaction.label} evaluation ({os.path.basename(reaction.path)}) has only "
+                    f"placeholders near 0 keV for the photons of {share:.0%} of its reactions "
+                    f"between {E_end * 1e3:.4g} and {E * 1e3:g} keV; they are left out, so photons "
+                    "are missing: use another library if one has this target"
+                )
+        for message in messages:
+            self.warnings.append(message)
+            logger.warning(f"{self.name}: warning: {message}")
 
     def _check_other_particle(self):
         """Warn where the case's particle (not neutrons) is missing from the data: isotopes with

@@ -49,6 +49,11 @@ def check(path, particle="neutron", energies=(0.3, 0.9)):
         assert np.all(np.isfinite(spectrum))
         assert spectrum.sum() == pytest.approx(total, rel=1e-6)
         assert total == pytest.approx(sigma, rel=1e-6)
+        assert 0 <= x.placeholder_fraction(E, 0.1 * E) <= 1
+    for channel in x.channels:  # Placeholder photons are left out, unless there is nothing else
+        placeholders = [getattr(d, "is_placeholder", False) for d in channel.distributions]
+        if particle == "photon" and any(placeholders):
+            assert channel.gaps == [(0.0, np.inf)]
 
 
 def check_isotopes(path):

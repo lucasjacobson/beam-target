@@ -339,6 +339,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         self.setup_regions()
 
         self.calculate_beam_energy()
+        self.check_placeholders()
         self.calculate_straggling()
         self.calculate_scraping()
         self.calculate_attenuation()
