@@ -4,11 +4,6 @@ Open items on `main`, as of 24 December 2026. The most useful items come
 first in each list. What the code leaves out on purpose is described under
 [Assumptions and limitations](README.md#assumptions-and-limitations).
 
-## Tests
-
-- [ ] Run the OpenMC sampling tests on GitHub. The MCNP and OpenMC sampling tests only run on
-      machines that have those codes.
-
 ## Validation
 
 - [ ] Compare D/T gas target yields with measurements. They are pinned against changes, but the

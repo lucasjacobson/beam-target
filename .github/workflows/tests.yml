@@ -54,6 +54,26 @@ jobs:
       - name: Show the installed version
         run: python -c "import beamtarget; print(beamtarget.__version__, beamtarget.__file__)"
       # Every test (-m ""), against the installed package (no src on the path). MCNP and
-      # OpenMC are not installed here, so the tests that need them skip themselves, as do
-      # those needing full nuclear-data libraries.
+      # OpenMC are not installed here, so the tests that need them skip themselves (the openmc
+      # job below runs OpenMC's), as do those needing full nuclear-data libraries.
       - run: python -m pytest -m "" -o pythonpath= -rs
+
+  # The tests that need OpenMC, with the compiled library to sample the sources (conda-forge;
+  # it is not on PyPI)
+  openmc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # For the version (setuptools-scm)
+      - name: Install OpenMC
+        run: >-
+          "$CONDA/bin/conda" create -y -q -n openmc --override-channels -c conda-forge
+          "python=3.13" "openmc=0.16.*=*nompi*" pip
+      - name: Install beam-target
+        run: |
+          echo "$CONDA/envs/openmc/bin" >> "$GITHUB_PATH"
+          "$CONDA/envs/openmc/bin/python" -m pip install ".[dev]"
+      # Fails here if the library does not load: the tests would only skip themselves
+      - run: python -c "import openmc, openmc.lib; print(openmc.__version__)"
+      - run: python -m pytest -m "" -o pythonpath= -rs tests/test_openmc_module.py tests/test_openmc_source.py tests/test_openmc_sampling.py
