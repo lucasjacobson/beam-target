@@ -58,12 +58,11 @@
     #view { min-height: 55vh; }
   }
 </style>
-<script type="importmap">
-{ "imports": {
-    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
-} }
-</script>
+<!-- three.js 0.160.0 (https://threejs.org), in the import map below:
+
+/*THREE-LICENSE*/
+-->
+<script type="importmap">/*THREE*/</script>
 </head>
 <body>
 <div id="panel">
@@ -95,7 +94,7 @@
 <div id="view">
   <div id="readout"></div>
   <div id="colorbar"><div class="unit" id="cb-unit"></div><div class="ticks" id="cb-ticks"></div><canvas id="cb" width="1" height="256"></canvas></div>
-  <div id="error">This page needs WebGL and an internet connection the first time (it loads three.js from cdn.jsdelivr.net).</div>
+  <div id="error">This page needs WebGL, which this browser does not offer.</div>
 </div>
 <script id="surface-data" type="application/json">/*DATA*/</script>
 <script type="module">

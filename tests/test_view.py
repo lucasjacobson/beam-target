@@ -53,6 +53,28 @@ def test_web_page(source_h5, tmp_path):
         assert max(r["heights"]) == 1.0 and r["unit"] == "MeV"
 
 
+def test_web_page_needs_no_internet(source_h5):
+    """The page holds three.js: every module it imports is in its import map as a data: URL that
+    decodes to the bundled file, and nothing is loaded from elsewhere."""
+    import base64
+    import json
+    import re
+
+    from beamtarget.webview import MODULES, THREE, surface_page
+
+    page = surface_page(source_h5)
+    imports = json.loads(re.search(r'<script type="importmap">(.*?)</script>', page, re.S)[1])
+    imports = imports["imports"]
+    script = page.split('<script type="module">')[1]
+    assert set(re.findall(r'^import .* from "(.+)";', script, re.M)) == set(imports)
+    for name, url in imports.items():
+        head, code = url.split(",", 1)
+        assert head == "data:text/javascript;base64"
+        assert base64.b64decode(code) == (THREE / MODULES[name]).read_bytes()
+    assert not re.search(r"""(src|href)=["']?(https?:)?//""", page)
+    assert (THREE / "LICENSE").read_text(encoding="utf-8") in page
+
+
 def test_web_page_by_default(source_h5, monkeypatch):
     """With no options the web page is written next to the source.h5 and opened."""
     import webbrowser

@@ -4,3 +4,5 @@ src/beamtarget/data/*.koe -text
 src/beamtarget/data/mass_1.mas20.txt -text
 src/beamtarget/data/nist_isotopic_compositions.txt -text
 tests/data/endf/** -text
+# three.js, as published on npm
+src/beamtarget/web/three/* -text

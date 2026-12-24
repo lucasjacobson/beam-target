@@ -26,7 +26,6 @@ first in each list. What the code leaves out on purpose is described under
       such as deuterons on uranium. The code only warns now.
 - [ ] Look for a way to keep more of the correlation between position, angle, and energy in MCNP,
       such as one SDEF card per region. A single card averages energy and angle over position.
-- [ ] Put three.js inside `surface.html`, so the page opens without an internet connection.
 
 ## Release and upkeep
 

@@ -29,7 +29,7 @@ beam-target = "beamtarget.cli:main"
 fallback_version = "0+unknown"
 
 [tool.setuptools.package-data]
-beamtarget = ["data/*", "web/*"]
+beamtarget = ["data/*", "web/*", "web/three/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

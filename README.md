@@ -56,7 +56,7 @@ detail.
 Each case's energy-angle surfaces are written as a web page, `surface.html` next to its
 `source.h5`: open it in your browser to turn them around with the mouse. It is a WebGL view lit
 from a direction you choose, with a choice of colormaps, optional shadows, and the value under
-the pointer (it loads three.js from cdn.jsdelivr.net).
+the pointer. It works without an internet connection.
 
     python -m beamtarget.view output/DT90/source.h5
 
@@ -231,6 +231,7 @@ In particular, the optional SRIM stopping-power tables are SRIM output: free for
 non-commercial research, but **commercial use of them, by running beam-target with
 `stopping_power = "srim"`, needs a written license from SRIM.org** (see
 [`SRIM_LEGAL.txt`](src/beamtarget/data/SRIM_LEGAL.txt)); the default, `"icru49"`, uses no SRIM
-data. The ICRU 49 stopping uses numbers from Geant4 under its license (see
+data. Each `surface.html` holds a copy of three.js, under its own MIT License (see
+[`LICENSE`](src/beamtarget/web/three/LICENSE)). The ICRU 49 stopping uses numbers from Geant4 under its license (see
 [`NOTICE_GEANT4.txt`](src/beamtarget/data/NOTICE_GEANT4.txt)): this product includes software
 developed by Members of the Geant4 Collaboration (http://cern.ch/geant4).
