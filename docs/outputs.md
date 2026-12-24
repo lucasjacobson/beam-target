@@ -13,6 +13,11 @@ default; set it with `-o`):
 | `plots/*.png` | Plots of the beam and the source | an image viewer |
 | `surface.html` | The energy-angle surface of each reaction (and of all of them), to turn around | a web browser |
 
+A case with `isotopes = true` that makes nuclides but none of its `particle`, such as protons on
+¹⁶O below the (p,n) threshold, has no source: only `source.h5` (with a `yield_total` of 0),
+`summary.toml`, and `plots/beam.png` are written, with a warning, and the other files are removed
+if an earlier run of the case left them.
+
 This page describes a neutron source. When the case's `particle` is another one, that particle
 takes the neutron's place everywhere, in names too: `photons_<rxn>`, `photon_energy_grid_<rxn>`,
 `mean_photon_energy`, `photon_energy.png`, and rates in photons/s, for example.

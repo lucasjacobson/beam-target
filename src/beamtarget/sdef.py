@@ -95,6 +95,8 @@ class SdefCard:
             entry_position: Point where the beam enters the first region, (x, y, z) [cm].
             backstop_position: Point where the beam reaches the backstop, instead.
         """
+        if self.yield_total == 0:
+            raise ValueError(f"{self.name}: no {self.particle.plural} are produced, so no source")
         entry, backstop = self.sdef_positions(direction, entry_position, backstop_position)
         axs, vec, reverse_x = SDEF_DIRECTIONS[direction]
         length = self.x_grid_out[-1]

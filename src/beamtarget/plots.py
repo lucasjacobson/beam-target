@@ -140,11 +140,14 @@ class Plots:
         """Write plots of the beam and the neutron source to directory as PNG files (the
         energy-angle surfaces are a web page instead, see webview.py).
 
-        docs/outputs.md lists them. File names do not include the case name, so use a separate
+        docs/outputs.md lists them; a case that makes only isotopes has just the beam's. File
+        names do not include the case name, so use a separate
         directory per case.
         """
         os.makedirs(directory, exist_ok=True)
         self.plot_beam(directory)
+        if self.yield_total == 0:
+            return
         self.plot_neutron_position(directory)
         self.plot_neutron_angle(directory)
         self.plot_neutron_energy(directory)

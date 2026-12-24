@@ -74,7 +74,6 @@ Features:
 - [ ] Add decay: activity after an irradiation and cooling time, and feeding from parent nuclides.
       This is also what decay photon sources would need.
 - [ ] Accept measured or recommended cross sections, such as the IAEA's, in place of an evaluation.
-- [ ] Let a case make isotopes without emitting any of its `particle`. It stops with an error now.
 - [ ] Read isomer production from MF=9 as well as MF=10.
 
 ## Release and upkeep

@@ -27,6 +27,8 @@ def read_surfaces(path, reactions=None, energy=None):
         particle = str(f.attrs.get("particle", "neutron"))
         found = [k.removeprefix(f"{particle}s_") for k in f if k.startswith(f"{particle}s_")]
         present = [rxn for rxn in found if np.any(f[f"{particle}s_{rxn}"][()] > 0)]
+        if not present:
+            raise SystemExit(f"{path}: the case produces no {particle}s")
         key, all_label = ALL_REACTIONS
         unknown = sorted(set(reactions or []) - set(found) - {key})
         if unknown:

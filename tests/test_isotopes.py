@@ -1,5 +1,6 @@
 """Rates of isotope production in the target (isotopes.py)."""
 
+import logging
 import tomllib
 
 import h5py
@@ -8,7 +9,8 @@ import pytest
 from conftest import channel_warnings, make_source
 from regression_cases import BE, C12, LIBRARIES, unpacked_library
 
-from beamtarget import BeamTarget, Material, Region
+from beamtarget import BeamTarget, Material, Region, load_input
+from beamtarget.cli import run_case
 from beamtarget.endf import find_evaluation, load_evaluation
 from beamtarget.isotopes import EMITTED, UNBOUND, IsotopeProduction, load_isotopes, nuclide_name
 from beamtarget.units import MEV, MICROAMPERE
@@ -237,3 +239,89 @@ def test_unsupported_evaluation_is_passed_over(monkeypatch, library):
     assert str(endfb) in asked and source.isotope_rates[43, 99, 1].sum() > 0
     assert any(w.startswith("isotopes: an evaluation is not used") for w in source.warnings)
     assert any("not supported" in w and "TENDL-2025" in w for w in source.warnings)
+
+
+ISOTOPES_ONLY = """
+[materials.Be]
+phase = "solid"
+density = "1.848 g/cm3"
+atoms = {{ Be = 1 }}
+
+[cases.film]
+beam = "proton"
+beam_energy_entry = "{energy} MeV"
+beam_current = "1 uA"
+beam_radius_entry = "0.1 cm"
+angle_bin_width = "30 deg"
+energy_bin_width = "0.5 MeV"
+regions = [{{ material = "Be", length = "10 um", position_bins = 5 }}]
+nuclear_data = ['{library}']
+isotopes = true
+"""
+
+
+def test_case_that_makes_only_isotopes(tmp_path, caplog):
+    """Protons on beryllium below the 2.06 MeV threshold of (p,n) make alphas and deuterons and no
+    neutrons: the case runs with a warning, and has no neutron source, nor files of one from an
+    earlier run at a higher energy."""
+    from beamtarget.openmc_source import get_openmc_sources
+    from beamtarget.view import read_surfaces
+
+    def run(energy):
+        text = ISOTOPES_ONLY.format(energy=energy, library=LIBRARIES / "ENDF-B-VIII.1")
+        (tmp_path / "case.toml").write_text(text, encoding="utf-8")
+        source = run_case("film", load_input(tmp_path / "case.toml")["film"], tmp_path)
+        files = (tmp_path / "film").rglob("*")
+        return source, {f.relative_to(tmp_path / "film").as_posix() for f in files if f.is_file()}
+
+    source, files = run(5)
+    assert source.yield_total > 0 and {"source.sdef", "plots/neutron_energy.png"} <= files
+    (tmp_path / "film" / "notes.txt").write_text("not written by beam-target")
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="beamtarget"):
+        source, files = run(1.5)
+    assert files == {"source.h5", "summary.toml", "plots/beam.png", "notes.txt"}
+    assert "no neutrons, 2 nuclides made" in caplog.text
+    assert source.yield_total == 0 and set(source.isotope_rates) == {HE4, (1, 2, 0)}
+    assert sum("isotopes only: no neutrons" in w for w in source.warnings) == 1
+
+    summary = tomllib.loads((tmp_path / "film" / "summary.toml").read_text())
+    assert summary["results"]["yield_total"] == 0 and summary["isotopes"]["4He"] > 0
+    assert not any("mean_neutron" in k or "fraction_p" in k for k in summary["results"])
+    path = tmp_path / "film" / "source.h5"
+    with h5py.File(path) as f:
+        assert f["isotope_rates"][()].sum() > 0
+    with pytest.raises(ValueError, match="no neutrons are produced, so no source"):
+        source.get_mcnp_sdef()
+    with pytest.raises(SystemExit, match="produces no neutrons"):
+        read_surfaces(path)
+    pytest.importorskip("openmc")
+    with pytest.raises(ValueError, match="produces no neutrons"):
+        get_openmc_sources(path)
+
+
+def test_case_that_makes_nothing_still_stops(library):
+    """Without isotope production a case with no neutrons is an error, as is one that makes no
+    isotopes either, or whose current is to be found from its yield."""
+    endfb = [library("ENDF-B-VIII.1")]
+    for args, kw in [
+        ((BE, 1.5), dict(isotopes=False)),
+        ((C12, 10.0), {}),  # Only scattering
+        ((BE, 1.5), dict(beam_current=None, yield_total=1e9)),
+    ]:
+        with pytest.raises(ValueError, match="no neutrons are produced"):
+            protons(*args, 0.001, endfb, **kw)
+
+
+@pytest.mark.parametrize("straggling", [False, True])
+def test_isotopes_do_not_depend_on_the_particle(library, straggling):
+    """The rates are the same whichever particle the case emits, or if it emits none of it."""
+    tendl = [library("TENDL-2025")]
+    neutrons, helions = (
+        protons(MO100, 10.0, 0.02, tendl, particle=p, straggling=straggling)
+        for p in ("neutron", "helion")
+    )
+    assert neutrons.yield_total > 0 and helions.yield_total == 0
+    assert list(neutrons.isotope_rates) == list(helions.isotope_rates)
+    for nuclide, rate in neutrons.isotope_rates.items():
+        assert helions.isotope_rates[nuclide] == pytest.approx(rate, rel=1e-12)

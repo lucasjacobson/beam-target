@@ -192,8 +192,9 @@ including:
   scattered. Fission products are not given by the evaluations. With only the built-in data,
   just the neutron-producing reactions count. A warning says where products are missing or do not
   add up, as for p + ⁹Be in ENDF/B and p + ¹⁸O in JENDL-5, and where an evaluation is passed
-  over because its format is not supported. A case must still emit some of its
-  `particle`.
+  over because its format is not supported. A case that makes isotopes but none of its
+  `particle` runs with a warning and has no particle source, only the isotope rates and the beam
+  (see [docs/outputs.md](docs/outputs.md)).
 - **Beam profile:** by default (`beam_radius_entry`) the beam is uniform across its radius
   and expands self-similarly, so the scraped fraction is that of a flat profile. This is not
   necessarily conservative: it scrapes more than a centrally peaked beam, but less than a

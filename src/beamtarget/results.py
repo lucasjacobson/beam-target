@@ -361,6 +361,7 @@ class Results:
         results += [
             (f"fraction_{rxn}", self.yields[rxn] / self.yield_total, "share of the total yield")
             for rxn in self.reactions
+            if self.yield_total > 0
         ]
         if self.reactions_present():
             mean, unit = self.in_units(self.mean_neutron_energy(), "neutron_energy")
@@ -512,12 +513,15 @@ class Results:
         summary.toml holds the key inputs and results (see get_summary; run_info adds entries to
         its [run] section), and axial_profile.txt, energy_spectrum.txt, and
         angular_distribution.txt the source integrated over all but one variable; each profile
-        sums to the neutron yields. docs/outputs.md describes the files.
+        sums to the neutron yields. A case that makes only isotopes has no profiles.
+        docs/outputs.md describes the files.
         """
         os.makedirs(directory, exist_ok=True)
         summary_path = os.path.join(directory, "summary.toml")
         with open(summary_path, "w", encoding="ascii", newline="\n") as w:
             w.write(self.get_summary(run_info))
+        if self.yield_total == 0:
+            return
 
         def write_table(fname, title, columns, data):
             # savetxt puts the comment character before each line; blank lines stay a bare "#"

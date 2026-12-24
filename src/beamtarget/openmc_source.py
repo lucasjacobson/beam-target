@@ -322,4 +322,6 @@ def get_openmc_sources(path, direction=None, entry_position=None, backstop_posit
                     particle=PARTICLES[particle],
                 )
             )
+    if not sources:  # OpenMC would use its default source instead of an empty list
+        raise ValueError(f"{path}: the case produces no {particle}s, so it has no source")
     return sources

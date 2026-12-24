@@ -112,6 +112,14 @@ def _is_multiple(a, b, rtol=1e-9):
     return abs(ratio - round(ratio)) <= rtol * max(1.0, abs(ratio))
 
 
+# Warning when a case with isotope production makes nuclides but none of its particle
+ISOTOPES_ONLY = (
+    "isotopes only: no {plural} are produced, so there is no {particle} source: no source.sdef, "
+    "OpenMC reader, profiles, or spectra are written. If {plural} are expected, check the target, "
+    "the beam energy, and nuclear_data."
+)
+
+
 class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
     """Neutron source term for a light-ion beam in gas or solid target regions.
 
@@ -341,6 +349,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         self.calculate_beam_power()
         self.bin_neutrons()
         self.calculate_isotopes()
+        self.check_yield()
         self.check_position_mesh()
 
         # Recorded once, so every output of this case has the same creation time
@@ -1123,8 +1132,9 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             )
 
         self.yield_total = sum(self.yields.values())
-        if self.yield_total == 0:
-            raise ValueError(f"{self.name}: {self._no_particles()}")
+        if self.yield_total == 0:  # An error, unless isotopes are made (see check_yield)
+            self.neutron_scrape_fraction = 0.0
+            return
         self.neutron_scrape_fraction = (
             sum(self.yields[rxn] * self.neutron_scrape_fractions[rxn] for rxn in self.reactions)
             / self.yield_total
@@ -1134,6 +1144,17 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             f"{self.rate_unit}, "
             f"{self.neutron_scrape_fraction * 100:.3f} % lost to beam scraping"
         )
+
+    def check_yield(self):
+        """Stop a case that produces none of its particle, unless it makes isotopes (see
+        calculate_isotopes): then warn that it has no particle source."""
+        if self.yield_total > 0:
+            return
+        if not self.isotope_rates:
+            raise ValueError(f"{self.name}: {self._no_particles()}")
+        message = ISOTOPES_ONLY.format(particle=self.particle.name, plural=self.particle.plural)
+        self.warnings.append(message)
+        logger.warning(f"{self.name}: warning: {message}")
 
     def _no_particles(self):
         """The error message when a case produces none of its particle."""

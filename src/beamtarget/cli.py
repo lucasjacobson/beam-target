@@ -15,6 +15,7 @@ import os
 import re
 import time
 import tomllib
+from pathlib import Path
 
 import numpy as np
 
@@ -545,6 +546,13 @@ def setup_logging(verbose=False):
 OPENMC_MODULE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "openmc_source.py")
 
 
+# The files of a particle source, which a case that makes only isotopes does not have
+PARTICLE_FILES = (
+    "openmc_source.py", "source.sdef", "surface.html",
+    "axial_profile.txt", "energy_spectrum.txt", "angular_distribution.txt",
+)  # fmt: skip
+
+
 def write_openmc_module(directory):
     """Write a copy of openmc_source.py to directory, next to the source.h5 it reads, headed by
     the code version that wrote them. It imports nothing from beamtarget, so OpenMC models can
@@ -566,7 +574,9 @@ def run_case(name, settings, output_dir="output", input_file=None, name_width=0,
 
     Writes source.h5, openmc_source.py (its OpenMC reader, see write_openmc_module),
     source.sdef, summary.toml, the profiles, and (unless plots is False)
-    plots/*.png and surface.html (see docs/outputs.md), and returns the BeamTarget.
+    plots/*.png and surface.html (see docs/outputs.md), and returns the BeamTarget. A case that
+    makes only isotopes gets source.h5, summary.toml and the plot of the beam, and any files of a
+    particle source left there by an earlier run are removed.
     input_file, if given, is recorded in the summary and the SDEF header. The case's result
     line pads its name to name_width characters (the longest name of the run), so the lines
     line up.
@@ -593,12 +603,21 @@ def run_case(name, settings, output_dir="output", input_file=None, name_width=0,
         direction, settings["entry_position"], settings["backstop_position"]
     )
     source.write_hdf5(os.path.join(case_dir, "source.h5"), run_info, direction, entry)
-    write_openmc_module(case_dir)
-    source.write_mcnp_sdef(os.path.join(case_dir, "source.sdef"), direction, run_info, entry)
+    emits = source.yield_total > 0
+    if emits:
+        write_openmc_module(case_dir)
+        source.write_mcnp_sdef(os.path.join(case_dir, "source.sdef"), direction, run_info, entry)
+    else:
+        # Those of an earlier run would pass for this case's
+        old = [Path(case_dir, file) for file in PARTICLE_FILES]
+        for p in PARTICLES:
+            old += Path(case_dir, "plots").glob(f"{p}_*.png")
+        for path in old:
+            path.unlink(missing_ok=True)
     if plots:
         source.make_plots(os.path.join(case_dir, "plots"))
-        # The energy-angle surfaces, to turn around in a web browser (see webview.py)
-        write_surface_page(os.path.join(case_dir, "source.h5"))
+        if emits:  # The energy-angle surfaces, to turn around in a web browser (see webview.py)
+            write_surface_page(os.path.join(case_dir, "source.h5"))
     sdef_info = {
         "sdef_direction": direction,
         "sdef_entry_position": entry,
@@ -606,10 +625,13 @@ def run_case(name, settings, output_dir="output", input_file=None, name_width=0,
     }
     source.write_text_files(case_dir, {**run_info, **sdef_info})
     # Fixed widths, so the lines of a run line up
-    mean, unit = source.in_units(source.mean_neutron_energy(), "neutron_energy")
+    if emits:
+        mean, unit = source.in_units(source.mean_neutron_energy(), "neutron_energy")
+        result = f"{source.yield_total:.3e} {source.rate_unit}, mean energy {mean:5.2f} {unit}"
+    else:
+        result = f"no {source.particle.plural}, {len(source.isotope_rates)} nuclides made"
     logger.info(
-        f"{name + ':':<{name_width + 1}} {source.yield_total:.3e} {source.rate_unit}, mean energy "
-        f"{mean:5.2f} {unit}, in {time.time() - t0:6.1f} s "
+        f"{name + ':':<{name_width + 1}} {result}, in {time.time() - t0:6.1f} s "
         f"-> {os.path.join(case_dir, '')}"  # Trailing separator: a directory
     )
     return source
