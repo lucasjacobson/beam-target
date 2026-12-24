@@ -161,6 +161,10 @@ including:
   that MCNP makes 10% more protons in 18 MeV p + ⁹Be than its own data give, and 9% more helions in
   2.4 MeV p + ⁶Li, partly from its stopping power (see the
   [data README](src/beamtarget/data/README.md#photons-and-light-ions)).
+- **Photons, against measurements:** with FENDL-3.2c, 4 MeV protons on thick lithium give 10-20%
+  more photons than measured. For carbon, the evaluations give about 30% less of the 4.44 MeV line
+  than measured at 19.5 MeV, but measured cross sections in this code's slowing-down agree. For
+  other light targets the evaluations can be off by several times (see the data README).
 - **Straggling:** the energy spread agrees with MCNP 6.3's within 3% for protons in beryllium
   (to a third of their energy) and lithium, and with a random walk of single particles. The
   direction spread is 5–12% narrower than MCNP's, which has the wide-angle tails too. MCNP and

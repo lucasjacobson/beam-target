@@ -532,7 +532,57 @@ lower at 1.5-2.4 MeV, and with it this code gives 1.494 × 10⁻⁴. The remaini
 deviations) is not explained; the cross sections are the same.
 
 MCNP cannot check two of the sources: its tables for p + T hold no photons, and there is none for
-³He + ⁷Li. No photon or light-ion result has been compared with measurements.
+³He + ⁷Li. No light-ion result has been compared with measurements.
+
+**Photons against measurements.** The first table is the photon yield of elements that stop 4 MeV
+protons, in photons/(sr µC) at 90° (Savidou et al., [NIM B 152 (1999)
+12](https://doi.org/10.1016/S0168-583X(98)00962-8), who give two digits and no uncertainties).
+"All" is the sum of the lines they list, which is less than all the photons.
+
+| Target | Photons | Measured | FENDL-3.2c | Ratio | ENDF/B-VIII.1 | Ratio |
+|---|---|--:|--:|--:|--:|--:|
+| Li | 478 keV, ⁷Li(p,p′) | 8.1 × 10⁷ | 9.6 × 10⁷ | 1.18 | none | |
+| | 429 keV, ⁷Li(p,n) | 2.6 × 10⁷ | 2.85 × 10⁷ | 1.10 | none | |
+| Na | 1.63 MeV, ²³Na(p,α) and (p,p′) | 2.6 × 10⁷ | 2.6 × 10⁷ | 1.00 | none | |
+| | all | 6.6 × 10⁷ | 5.6 × 10⁷ | 0.86 | none | |
+| Si | all | 1.2 × 10⁷ | 1.1 × 10⁷ | 0.95 | 1.6 × 10⁷ | 1.35 |
+| P | all | 1.0 × 10⁷ | 1.8 × 10⁷ | 1.8 | 1.8 × 10⁷ | 1.8 |
+| Al | all | 3.0 × 10⁷ | 0.84 × 10⁷ | 0.28 | 4.0 × 10⁷ | 1.3 |
+| F | all | 13 × 10⁷ | 4.1 × 10⁷ | 0.31 | none | |
+| Mg | all | 1.1 × 10⁷ | 0.22 × 10⁷ | 0.20 | none | |
+| B | all | 2.5 × 10⁷ | 8 × 10² | 0.00 | none | |
+
+At 1.77 MeV, FENDL-3.2c gives 1.4 times the measured 478 keV yield of lithium. The lines can also
+be missing where the sum is about right: FENDL-3.2c has no 440 keV line of ²³Na or 197 keV line of
+¹⁹F, and for ²⁷Al it gives about a tenth of the 844 and 1014 keV lines, and ENDF/B-VIII.1 almost none.
+
+For the 4.44 MeV line of thick carbon, in 10⁹ photons/(sr µC):
+
+| Proton energy | ENDF/B-VIII.1 | FENDL-3.2c | From measured cross sections | Measured, 0° and 90° |
+|---|--:|--:|--:|--:|
+| 10 MeV | 0.49 | 0.49 | 0.44 | |
+| 14 MeV | 1.01 | 1.02 | 1.23 | |
+| 19.5 MeV | 1.53 | 1.55 | 2.16 | 2.4 ± 0.6, 2.1 ± 0.9 |
+| 30 MeV | 2.5 | 2.4 | 3.5 | (17 ± 4, 18 ± 8) |
+
+The third column has this code's slowing-down and the cross sections adopted by Kiener et al.
+([astro-ph/0105277](https://arxiv.org/abs/astro-ph/0105277), table II, mostly measured by Dyer et
+al. and Lang et al.). It agrees with the yields measured at 19.5 MeV
+([arXiv:1911.05458](https://arxiv.org/abs/1911.05458)), so the calculation is right and the
+evaluations are about 30% low: their cross sections are about half to two thirds of the measured
+ones from 12 to 20 MeV. The yields that experiment gives at 25 and 30 MeV cannot be the 4.44 MeV
+line alone: their rise from 25 to 30 MeV needs a cross section of 1.6 b, four times the whole
+non-elastic one of ¹²C (0.40 b).
+
+So the photon yields are as good as the evaluation: within about 20% at best, and off by several times,
+or missing, for some light targets. Compare the libraries, and check the lines that matter.
+
+**TENDL-2025's photons are unusable for many light targets below about 20 MeV.** Its files give the
+lines of ¹²C(p,p′), among others, no intensity, and put all the photons in a placeholder bin from
+0 to about 1.5 keV instead of at 4.44 MeV. The code reads them as they are, so the number of photons looks
+right and their energy is nearly zero. For protons, over 90% of the photons are such placeholders
+for ⁹Be, ¹⁹F, and ²⁷Al at 4 MeV and ¹²C and ¹⁶O at 10 MeV; for alphas at 4 MeV, for about half of
+60 files sampled. In FENDL-3.2c, d + ¹⁹⁷Au has the same.
 
 ### Choosing data
 

@@ -10,8 +10,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import user_libraries
+from conftest import make_source, user_libraries
 
+from beamtarget import Material
 from beamtarget.endf import ParticleProduction, library_index
 from beamtarget.isotopes import IsotopeProduction
 from beamtarget.nuclear import BEAMS, PARTICLES
@@ -109,3 +110,43 @@ def test_every_evaluation_can_be_used_for_other_particles_and_isotopes(name, bea
         if particle != "neutron"
     }
     assert_no_problems(evaluations(name, beam, part), checks | {"isotopes": check_isotopes})
+
+
+@pytest.mark.parametrize(
+    "element, density, energy, line, measured, ratio",
+    [
+        # Photons/(sr uC) from thick elements: Savidou et al., NIM B 152 (1999) 12, at 90 deg
+        ("Li", 0.534, 4.0, (0.45, 0.55), 8.1e7, 1.18),
+        ("Li", 0.534, 4.0, (0.30, 0.45), 2.6e7, 1.10),
+        ("Na", 0.97, 4.0, (1.55, 1.75), 2.6e7, 1.00),
+        # arXiv:1911.05458, at 0 deg, +/- 25%; FENDL's cross sections are too low
+        ("C", 1.8, 19.5, (3.9, 5.6), 2.44e9, 0.64),
+    ],
+)
+def test_photon_yields_against_measurements(element, density, energy, line, measured, ratio):
+    """Thick-target yields with FENDL-3.2c, over measured ones, stay as the data README says."""
+    fendl = [p for p in user_libraries().values() if "FENDL-3.2c" in str(p)]
+    if not fendl:
+        pytest.skip("no FENDL-3.2c")
+    s = make_source(
+        beam="proton",
+        particle="photon",
+        beam_energy_entry=energy * 1e3,
+        pressure=[None],
+        temperature=[None],
+        divergence=[0.0],
+        length=[0.06 if element == "Li" else 0.4],
+        material=Material(element, "solid", atoms={element: 1}, density=density),
+        position_bins=[40],
+        position_substeps=[10],
+        energy_bin_width=0.01,
+        angle_bin_width=10.0,
+        nuclear_data=[str(fendl[0])],
+    )
+    assert s.beam_energy_grid[-1] == 0  # The target stops the beam
+    edges, reactions = s.neutrons_by_angle_and_energy()
+    per_uC = sum(reactions.values()) / s.particle_rate * 1e-6 / 1.602176634e-19
+    keep = (edges[:-1] >= line[0] * 1e6 - 1) & (edges[1:] <= line[1] * 1e6 + 1)
+    # FENDL's photons are isotropic here, so any angle will do
+    per_sr = per_uC[:, keep].sum() / (4 * np.pi)
+    assert per_sr / measured == pytest.approx(ratio, rel=0.03)
