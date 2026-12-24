@@ -20,6 +20,9 @@ What the code leaves out on purpose is described under
       such as deuterons on uranium. The code only warns now.
 - [ ] Look for a way to keep more of the correlation between position, angle, and energy in MCNP,
       such as one SDEF card per region. A single card averages energy and angle over position.
+- [ ] Use ENDF's interpolation for charged particles (INT=6), which is read as linear. Six files of
+      ENDF/B-VIII.1 and FENDL-3.2c have it, all below 0.3 MeV (such as d + ⁶Li and d + T): there a
+      cross section integrated over that range is up to 15% too high, and single values more.
 
 ## Photons and light ions
 
@@ -31,8 +34,6 @@ Checks:
       been checked against the files' cross sections and the kinematics.
 - [ ] Compare helion (³He) sources with MCNP.
 - [ ] Rerun tritons from p + ⁹Be with better statistics: 11% below MCNP, whose error was 16%.
-- [ ] Test the other particles and isotope production on every evaluation of the libraries on this
-      machine, as `tests/test_libraries.py` does for neutrons.
 - [ ] Look for MCNP's oversampling of MT=5, found in p + ⁹Be, in other evaluations that mix MT=5
       with neutron-only levels.
 

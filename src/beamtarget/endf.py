@@ -170,6 +170,12 @@ class _Records:
             out += [_number(line[k : k + 11]) for k in range(0, 66, 11)]
         return out[:n]
 
+    def skip(self, n):
+        """Step over n values without reading them (much faster)."""
+        self.i += -(-n // 6)  # Six to a line
+        if self.i > len(self.lines):
+            raise IndexError("the section ends within its data")
+
     def tab1(self):
         """Return (the CONT values, Tabulated)."""
         c = self.cont()
@@ -984,7 +990,7 @@ class ParticleProduction:
             c, _, _ = r.tab2()
             for _ in range(int(c[5])):
                 cc = r.cont()
-                r.values(int(cc[4]))
+                r.skip(int(cc[4]))
         elif law == 6:
             r.cont()
         elif law == 7:
@@ -992,7 +998,9 @@ class ParticleProduction:
             for _ in range(int(c[5])):
                 c2, _, _ = r.tab2()
                 for _ in range(int(c2[5])):
-                    r.tab1()
+                    c3 = r.cont()
+                    r.skip(2 * int(c3[4]))
+                    r.skip(2 * int(c3[5]))
         else:
             raise NotImplementedError(f"MT={mt}: a product uses LAW={law}")
 

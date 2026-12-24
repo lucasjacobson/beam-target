@@ -143,7 +143,7 @@ measurements, and how to choose between libraries.
 
 ## Validation
 
-The test suite (`python -m pytest -m ""`, about 940 tests) checks the physics and the outputs,
+The test suite (`python -m pytest -m ""`, about 1000 tests) checks the physics and the outputs,
 including:
 
 - **MCNP and OpenMC sampling:** MCNP and OpenMC sample the generated sources, and the sampled
@@ -241,7 +241,8 @@ sampling, convergence, and regression), about 20 s on 16 cores. `python -m pytes
 those alone (two to three minutes), and `python -m pytest -m ""` runs everything. Tests that need
 full nuclear-data libraries find them in your configuration file (see the
 [data README](src/beamtarget/data/README.md#evaluated-nuclear-data-libraries-nuclear_data)) and
-are skipped without them: every library named there is read (a sample of TENDL), and two look for
+are skipped without them: every library named there is read, for every particle and for isotope
+production (a sample of TENDL), and two look for
 the names `endfb81` and `fendl32c` (or the directories in `BEAM_TARGET_ENDFB_DIR` and
 `BEAM_TARGET_FENDL_DIR`). One more needs all five TENDL-2025 variants of p + ⁹Be and d + ⁹Be, in
 the directory named by `BEAM_TARGET_TENDL_VARIANTS_DIR`. Format and lint
