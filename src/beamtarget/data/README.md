@@ -384,7 +384,7 @@ does, and the code warns when more than 1% is missing at the beam energy.
 particle agree with MCNP's neutrons created by charged-particle reactions, using the same data:
 on beryllium, within 1% for protons at 10-70 MeV (ENDF/B) and deuterons at 18-70 MeV
 (FENDL-3.2c, lab-frame tables), and within 1.5% for alphas at 18-70 MeV (TENDL-2021); on
-aluminum and tantalum, within 2% for protons and deuterons at 18-70 MeV (ENDF/B-VII.0 and
+aluminum and tantalum, within 3% for protons and deuterons at 18-70 MeV (ENDF/B-VII.0 and
 FENDL-3.2c); on natural uranium, within 3% for protons at 18-70 MeV and 5% for deuterons at
 30-70 MeV (FENDL-3.2c); and on thorium, within 2% for protons at 30 MeV (FENDL-3.2c). Only the
 proton uranium files give fission a channel of its own. FENDL-3.2c's d + U files (from
@@ -396,7 +396,10 @@ escaping the target is higher, as it includes the target's own (n,2n) multiplica
 term must not, because the transport code models the target. The spectra agree too: for 18 MeV
 protons on thick beryllium (ENDF/B-VII.0), MCNP 6.2's escaping neutrons (10¹⁰ histories, 5° cones,
 0.1 MeV bins) follow the calculated spectra, fine structure and upper edges included. These
-comparisons test the calculation, not the data, which MCNP shares.
+comparisons test the calculation, not the data, which MCNP shares. The tests repeat them at 30 MeV
+with MCNP 6.3 (`test_thick_targets_match_mcnp`). The largest differences there, +2.7% for protons
+on tantalum and −2.6% on ²³⁸U, are probably due to the stopping powers: at 15–25 MeV, MCNP's are about 2%
+higher than `"icru49"` in tantalum and 2–3% lower in uranium, but the same within 0.1% in aluminum.
 
 MCNP cannot test the spectrum of D(p,np)H, which the evaluations give as three-body phase space
 (LAW=6). For 20 MeV protons on thick deuterium with FENDL-3.2c, the yields agree within 0.5%,

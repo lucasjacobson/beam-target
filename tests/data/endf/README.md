@@ -16,6 +16,7 @@ temporary directory (see `tests/regression_cases.py`).
 | `ENDF-B-VIII.1/alphas/a-008_O_018.endf.xz` | ENDF/B-VIII.1 | alpha + O-18 to 15 MeV | Isotropic two-body level channels (LAW=3) |
 | `ENDF-B-VIII.1/helium3s/h-003_Li_007.endf` | ENDF/B-VIII.1 | helion + Li-7 to 20 MeV (one channel) | Skipping an evaluation that ends below the beam energy |
 | `TENDL-2025/h/h-Li007.tendl.xz` | TENDL-2025 (TALYS) | helion + Li-7 to 200 MeV | Reading TENDL files; the library used above 20 MeV (the only one with helions there) |
+| `TENDL-2021/a/a-Be009.tendl.xz` | TENDL-2021 (TALYS) | alpha + Be-9 to 200 MeV | The alpha thick-target benchmark, from the data MCNP used |
 | `FENDL-3.2c/proton/p_7328_73-Ta-181.endf.xz` | FENDL-3.2c | p + Ta-181 | Lab-frame tables (LAW=7); regression case at 30 MeV |
 | `FENDL-3.2c/proton/p_9237_92-U-238.endf.xz` | FENDL-3.2c | p + U-238, with fission (MT=18) | Lab-frame tables with fission neutrons; regression case at 30 MeV |
 | `FENDL-3.2c/proton/p_0625_6-C-12.endf.xz` | FENDL-3.2c | p + C-12 | Lab-frame tables with histogram spectra; regression case at 30 MeV |
@@ -25,7 +26,7 @@ temporary directory (see `tests/regression_cases.py`).
 
 ENDF/B-VIII.1 is from the National Nuclear Data Center (<https://www.nndc.bnl.gov/endf/>),
 distributed freely; cite D. A. Brown et al., Nuclear Data Sheets 148 (2018) 1 and the
-ENDF/B-VIII.1 release. TENDL-2025 is from <https://tendl.web.psi.ch/> under the CC-BY-4.0
+ENDF/B-VIII.1 release. TENDL-2021 and TENDL-2025 are from <https://tendl.web.psi.ch/> under the CC-BY-4.0
 license; cite A. J. Koning et al., Nuclear Data Sheets 155 (2019) 1. FENDL-3.2c is from the
 IAEA Nuclear Data Section (<https://www-nds.iaea.org/fendl/>), distributed freely; cite the
 FENDL-3.2 release.

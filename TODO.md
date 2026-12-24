@@ -8,9 +8,6 @@ first in each list. What the code leaves out on purpose is described under
 
 - [ ] Run the OpenMC sampling tests on GitHub. The MCNP and OpenMC sampling tests only run on
       machines that have those codes.
-- [ ] Turn more of the MCNP yield comparisons into tests. Only protons and deuterons on beryllium
-      are tested; alphas, aluminum, tantalum, uranium, and thorium are only reported in the data
-      README.
 
 ## Validation
 

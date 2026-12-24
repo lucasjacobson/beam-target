@@ -20,7 +20,7 @@ from beamtarget.endf import (
     find_evaluation,
     separation_energy,
 )
-from beamtarget.nuclear import two_body_energy_range
+from beamtarget.nuclear import beam_key, parse_atom, two_body_energy_range
 from beamtarget.units import KEV, MEV, MILLIAMPERE, MILLIRADIAN, TORR, ZERO_CELSIUS
 
 DATA = Path(__file__).parent / "data" / "endf"
@@ -529,6 +529,43 @@ def test_deuterons_with_lab_tables_match_mcnp(fendl):
     s = thick_be("deuteron", 18, ["drosg", fendl], length=0.5)
     assert s.reactions["d9Be_xn"].production.channels[0].law == 7
     assert s.yield_total / s.particle_rate == pytest.approx(1.2896e-02, rel=0.01)
+
+
+# MCNP 6.3: neutrons created by charged-particle reactions per 30 MeV beam particle in thick
+# targets, from the same evaluations (statistical errors 0.6-1.7%): FENDL-3.2c, and TENDL-2021 for
+# alphas. (beam, isotope, density [g/cm3], neutrons)
+MCNP_THICK = [
+    ("alpha", "9Be", 1.848, 3.0985e-03),
+    ("deuteron", "27Al", 2.7, 1.5730e-02),
+    ("deuteron", "181Ta", 16.654, 1.6660e-02),
+    ("deuteron", "238U", 18.95, 9.6443e-03),
+    ("proton", "27Al", 2.7, 6.0492e-03),
+    ("proton", "181Ta", 16.654, 1.6745e-02),
+    ("proton", "232Th", 11.7, 1.4900e-02),
+    ("proton", "238U", 18.95, 2.7612e-02),
+]
+
+
+@pytest.mark.parametrize("beam, isotope, density, neutrons", MCNP_THICK)
+def test_thick_targets_match_mcnp(beam, isotope, density, neutrons, unpacked, fendl):
+    """This tests the calculation, not the data: MCNP has no fission neutrons either where the
+    evaluation leaves them out. MCNP also follows the charged particles made in reactions, which
+    can react again, and has its own stopping powers: about 2% more than ICRU 49's model in Ta, and
+    2-3% less in U, which probably explains the largest differences."""
+    target = parse_atom(isotope)
+    library = unpacked("TENDL-2021") if beam == "alpha" else fendl
+    if find_evaluation(library, beam_key(beam), target) is None:  # Not bundled
+        library = FENDL_FULL
+        if not library:
+            pytest.skip("no full FENDL-3.2c library (fendl32c, or BEAM_TARGET_FENDL_DIR)")
+    material = Material(isotope, "solid", atoms={isotope: 1}, density=density)
+    s = BeamTarget(
+        name="thick", regions=[Region(material, wall_radius=10.0, position_bins=60)],
+        beam_energy_entry=30 * MEV, beam_energy_backstop=10 * KEV, beam=beam,
+        beam_current=1 * MILLIAMPERE, beam_radius_entry=0.1, angle_bin_width=30.0,
+        energy_bin_width=1 * MEV, nuclear_data=[str(library)],
+    )  # fmt: skip
+    assert s.yield_total / s.particle_rate == pytest.approx(neutrons, rel=0.03)
 
 
 def thin_li7(energy_MeV, nuclear_data):
