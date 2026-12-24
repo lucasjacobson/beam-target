@@ -55,6 +55,7 @@ DIVERGENCE = Measure("angle", "divergence")
 LENGTH = Measure("length", "length")
 RADIUS = Measure("length", "radius")
 DENSITY = Measure("density", "density")
+TIME = Measure("time", "time")
 # The emission-angle bins (always in degrees in the results) and the SDEF placement (in cm,
 # MCNP's unit), whose units do not set those of the results
 ANGLE_BIN = Measure("angle", None, example="3 deg")
@@ -116,6 +117,10 @@ OPTIONAL_CASE_SETTINGS = {
     "straggling": False,
     # Whether to calculate the rates at which nuclides are made in the target (isotopes.py)
     "isotopes": False,
+    # With isotopes, TIME values: how long the beam is on, to calculate the activity at its end
+    # and at a list of times after it (see decay.py)
+    "irradiation_time": None,
+    "cooling_times": None,
     # Nuclear-data libraries, searched in order for each target isotope: "drosg" (the built-in
     # two-body reactions), names of libraries defined in the user's configuration file (see
     # config.py), or directories of evaluated files (relative to the input file's directory).
@@ -497,6 +502,21 @@ def load_input(path):
             )
         for key in ("straggling", "isotopes"):
             _check_type(where, key, s[key], bool)
+        irradiation = None
+        if s["irradiation_time"] is not None:
+            irradiation = _read_measure(
+                where, "irradiation_time", s["irradiation_time"], TIME, units
+            )
+        cooling = [] if s["cooling_times"] is None else s["cooling_times"]
+        if not isinstance(cooling, list):
+            raise InputError(
+                f'{where}: cooling_times must be a list of times with units, such as ["1 h", '
+                f'"7 d"], got {cooling!r}'
+            )
+        cooling = [
+            _read_measure(where, f"cooling_times[{i}]", v, TIME, units)
+            for i, v in enumerate(cooling)
+        ]
         nuclear_data = _read_nuclear_data(where, s["nuclear_data"], path, config)
         resolved[name] = {
             "source": {
@@ -520,6 +540,8 @@ def load_input(path):
                 "stopping_power": s["stopping_power"],
                 "straggling": s["straggling"],
                 "isotopes": s["isotopes"],
+                "irradiation_time": irradiation,
+                "cooling_times": cooling,
                 "beam_energy_backstop": backstop,
                 "nuclear_data": nuclear_data,
                 "units": units,

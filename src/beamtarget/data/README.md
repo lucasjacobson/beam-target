@@ -20,6 +20,7 @@ distributed, the DROSG files including their Windows (CRLF) line endings (see
 | `NOTICE_GEANT4.txt` | Geant4's license, which applies to the Geant4 numbers in `icru49_stopping.h5` | Geant4 |
 | `nist_isotopic_compositions.txt` | Natural isotopic compositions of the elements | NIST SRD 144 |
 | `mass_1.mas20.txt` | Atomic masses of 3558 nuclides, and the element symbols | AME2020 |
+| `decay.txt` | Half-lives and decay branches of 3821 nuclides and isomers | ENDF/B-VIII.1 |
 
 ## Cross sections: the `.koe` files
 
@@ -271,6 +272,20 @@ about 2–3% on the yields.
 The figure shows the total stopping per tritium atom as the code uses it for each setting, and
 their ratio; the kinks in the ratio come from the spacing of the two tables. It is made by
 [`docs/figures/plot_stopping_power.py`](../../../docs/figures/plot_stopping_power.py).
+
+## Radioactive decay: `decay.txt`
+
+The half-life of each nuclide and isomer, and its decay branches with the state each leaves its
+daughter in: the numbers of the ENDF/B-VIII.1 decay library (MF=8, MT=457), which come mostly from
+ENSDF. `scripts/make_decay_table.py` made the file from the library, and its header describes the
+columns. Nuclides whose decay has not been seen (half-life 0 in the library, such as ⁴⁶Ca) are
+marked stable. Cite D. A. Brown et al., Nuclear Data Sheets 148 (2018) 1 and the ENDF/B-VIII.1
+release.
+
+The activity after an irradiation and cooling comes from solving all the decay chains together
+(see `decay.py`). It agrees with the exact solution of each chain, calculated with 120 digits, within
+3×10⁻¹⁴ for twelve chains with half-lives from 4 µs (²¹³Po) to 2×10¹⁹ years (²⁰⁹Bi), and with OpenMC's depletion solver
+(CRAM48) within 3×10⁻¹² for 400 random nuclides and their daughters.
 
 ## Natural isotopic compositions: `nist_isotopic_compositions.txt`
 
@@ -593,6 +608,24 @@ With TENDL-2025 alone, protons on thick ¹²C then give almost no photons up to 
 FENDL-3.2c or ENDF/B-VIII.1 before or after it to get the 4.44 MeV line. For protons, over 90% of the photons are such placeholders
 for ⁹Be, ¹⁹F, and ²⁷Al at 4 MeV and ¹²C and ¹⁶O at 10 MeV; for alphas at 4 MeV, for about half of
 60 files sampled. In FENDL-3.2c, d + ¹⁹⁷Au has the same.
+
+### ⁹⁹ᵐTc from ¹⁰⁰Mo(p,2n)
+
+The libraries' cross sections over those measured by Dellepiane et al.
+([arXiv:2610.36949](https://arxiv.org/abs/2610.36949), table 13), and the evaluations' sum of ⁹⁹ᵐTc and
+⁹⁹Tc:
+
+| Proton energy | Measured ⁹⁹ᵐTc [mb] | TENDL-2025 | JENDL-5 | ⁹⁹Tc + ⁹⁹ᵐTc [mb]: TENDL-2025, JENDL-5, FENDL-3.2c |
+|---|--:|--:|--:|--:|
+| 9.2 MeV | 91 | 1.27 | 1.63 | 329, 370, 90 |
+| 10.4 MeV | 180 | 1.01 | 1.17 | 569, 629, 190 |
+| 12.0 MeV | 244 | 0.85 | 0.95 | 765, 837, 271 |
+| 14.9 MeV | 252 | 0.82 | 0.91 | 932, 1017, 327 |
+| 18.2 MeV | 237 | 0.72 | 0.80 | 907, 997, 342 |
+
+JENDL-5 is closer from 12 MeV up, and TENDL-2025 below. FENDL-3.2c does not tell the isomer apart: all of
+it counts as ⁹⁹Tc, with no ⁹⁹ᵐTc, and its total is about a third of the others'. ENDF/B-VIII.1 has no
+protons on ¹⁰⁰Mo.
 
 ### Choosing data
 

@@ -9,8 +9,9 @@ import re
 import numpy as np
 
 from .config import DROSG, ConfigError, load_config
+from .decay import DecayChains
 from .endf import EndfReaction, describe_evaluation, find_evaluation, load_evaluation
-from .isotopes import load_isotopes
+from .isotopes import load_isotopes, nuclide_name
 from .nuclear import BEAMS, REACTIONS, atom_name, cm_energy, coulomb_barrier, neutron_channels
 from .units import KEV, MEV
 
@@ -22,6 +23,9 @@ ENDF_MISSING_WARNING = 0.01
 # Warn if the products of more than this fraction of an evaluation's reactions are not known (see
 # calculate_isotopes)
 ISOTOPE_MISSING_WARNING = 0.05
+# Warn if more than this fraction of the nuclides made (not counting p, d, t, 3He and alphas) are
+# not in the decay data (see calculate_activity)
+DECAY_MISSING_WARNING = 0.001
 # Go on to the next library if more than this fraction of an evaluation's reactions at the beam
 # energy at entry have only placeholders for photons (see endf.ParticleProduction)
 PLACEHOLDER_MAX = 0.5
@@ -604,4 +608,46 @@ class ReactionData:
             nuclide: rate
             for nuclide, rate in sorted(rates.items(), key=lambda item: -np.sum(item[1]))
             if np.any(rate > 0)
+        }
+
+    def calculate_activity(self):
+        """Calculate the activity of the target at the end of the irradiation and after each cooling
+        time, if irradiation_time is given (see decay.py).
+
+        The beam is constant over the irradiation, and what it makes stays where it is made. The nuclides
+        made decay, and so do their daughters; none are used up by the beam. The target's own
+        radioactivity (tritium, for example) is not included.
+
+        Sets self.activity_times (after the irradiation [s], starting with 0) and
+        self.activities ({(Z, A, isomer): Bq at each time in each output position bin}, for
+        the radioactive nuclides, the largest total at any time first).
+        """
+        self.activity_times = np.array([])
+        self.activities = {}
+        if self.irradiation_time is None:
+            return
+        self.activity_times = np.union1d([0.0], self.cooling_times)
+        if not self.isotope_rates:
+            return
+        chains = DecayChains(self.isotope_rates)
+        rates = np.array(list(self.isotope_rates.values()))
+        atoms = chains.irradiate(rates, self.irradiation_time)
+        activity = np.stack(
+            [chains.activity(chains.cool(atoms, t)) for t in self.activity_times], axis=1
+        )
+        heavy = {n: np.sum(rate) for n, rate in self.isotope_rates.items() if n[1] > 4}
+        unknown = {n: heavy[n] for n in chains.unknown if n in heavy}
+        if sum(unknown.values()) > DECAY_MISSING_WARNING * sum(heavy.values()):
+            names = [nuclide_name(*n) for n in sorted(unknown, key=lambda n: -unknown[n])[:5]]
+            message = (
+                "activity: there are no decay data for some of the nuclides made, which are taken to be "
+                f"stable: {', '.join(names)}"
+            )
+            self.warnings.append(message)
+            logger.warning(f"{self.name}: warning: {message}")
+        largest = activity.sum(axis=2).max(axis=1)
+        self.activities = {
+            chains.nuclides[i]: activity[i]
+            for i in np.argsort(-largest, kind="stable")
+            if largest[i] > 0
         }

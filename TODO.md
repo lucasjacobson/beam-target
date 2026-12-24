@@ -59,19 +59,16 @@ Checks:
 
 - [ ] Compare ¹⁸F from ¹⁸O(p,n) and ⁶⁴Cu from ⁶⁴Ni(p,n) with the IAEA's recommended yields. Only
       ⁹⁹ᵐTc has been compared with published data.
-- [ ] Compare the libraries for ¹⁰⁰Mo(p,2n)⁹⁹ᵐTc. Against two irradiations, TENDL-2025 gave about
-      30% too much at 10.4 MeV and 12% too little at 16.1 MeV.
 
 Features:
 
-- [ ] Add decay: activity after an irradiation and cooling time, and feeding from parent nuclides.
-      This is also what decay photon sources would need.
+- [ ] Make a source of the decay photons of an irradiated target. The activity of each nuclide is
+      calculated; its photon energies would come from the ENDF/B-VIII.1 decay library.
 - [ ] Accept measured or recommended cross sections, such as the IAEA's, in place of an evaluation.
-- [ ] Read isomer production from MF=9 as well as MF=10.
 
 ## Release and upkeep
 
 - [ ] Release a new version. Gaussian and wobbled beams, the beam's maximum radius, sources of
-      photons and light ions, straggling, and isotope production came after `v0.1.0`.
-      `CITATION.cff` needs the new version and date. The HDF5 `format_version` went from 13 to 15,
+      photons and light ions, straggling, isotope production, and activity came after `v0.1.0`.
+      `CITATION.cff` needs the new version and date. The HDF5 `format_version` went from 13 to 16,
       so check that whatever reads those files accepts it.

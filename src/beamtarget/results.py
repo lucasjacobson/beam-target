@@ -15,7 +15,11 @@ from .version import CODE_URL, get_code_version
 SUMMARY_LINE_LENGTH = 100
 
 # Version of the HDF5 output layout; increase it whenever the layout changes
-HDF5_FORMAT_VERSION = 15
+HDF5_FORMAT_VERSION = 16
+
+# Nuclides with less than this fraction of the total activity at every time are left out of
+# summary.toml (source.h5 has them all)
+SUMMARY_ACTIVITY = 1e-6
 
 
 def _toml_value(value):
@@ -179,6 +183,14 @@ class Results:
                 ("stopping_power", self.stopping_power, ""),
                 ("straggling", self.straggling, "of the beam's energy and direction"),
                 ("isotopes", self.isotopes, "whether isotope production is calculated"),
+                *(
+                    [
+                        ("irradiation_time", *self.in_units(self.irradiation_time, "time")),
+                        ("cooling_times", *self.in_units(np.array(self.cooling_times), "time")),
+                    ]
+                    if self.irradiation_time is not None
+                    else []
+                ),
                 ("nuclear_data", self.nuclear_data_given, "libraries, searched in order"),
                 ("nuclear_data_dirs", self.nuclear_data, "where they were found"),
             ]
@@ -234,6 +246,13 @@ class Results:
                 ("isotope_rates", np.array(list(self.isotope_rates.values())), "atoms/s",
                  "rate at which each nuclide is made in each position bin")
             )  # fmt: skip
+        if self.activities:
+            times, unit = self.in_units(self.activity_times, "time")
+            datasets += [
+                ("activity_times", times, unit, "time after the end of the irradiation"),
+                ("activities", np.array(list(self.activities.values())), "Bq",
+                 "activity of each nuclide at each of activity_times in each position bin"),
+            ]  # fmt: skip
         for rxn, reaction in self.reactions.items():
             grid, unit = self.in_units(self.neutron_energy_grid[rxn], "neutron_energy")
             datasets.append((f"{name}_energy_grid_{rxn}", grid, unit,
@@ -301,6 +320,9 @@ class Results:
                 hf["isotope_rates"].attrs["nuclides"] = [
                     nuclide_name(*nuclide) for nuclide in self.isotope_rates
                 ]
+            if self.activities:
+                hf["activities"].attrs["dimensions"] = ["nuclide", "time", "position"]
+                hf["activities"].attrs["nuclides"] = [nuclide_name(*n) for n in self.activities]
             for rxn, reaction in self.reactions.items():
                 hf[f"{name}s_{rxn}"].attrs["dimensions"] = ["position", "angle", "energy"]
                 hf[f"{name}s_{rxn}"].attrs["reaction"] = reaction.label
@@ -428,7 +450,8 @@ class Results:
         order) and [results] (see get_results), followed by a [materials.<name>] table for
         each material used (phase, density for a solid, and its atoms or molecules). Units are
         given in comments. With isotope production, an [isotopes] section gives each nuclide's
-        rate (unless isotopes is False) and [isotope_data] where its cross sections come from.
+        rate (unless isotopes is False) and [isotope_data] where its cross sections come from,
+        and with irradiation_time, [activity] the activity of the target.
         title adds a first comment line saying what the file is. The "="
         signs are aligned across all sections, and so are the comments (except after values
         too long for the comment column).
@@ -452,6 +475,20 @@ class Results:
             ]
             sections["isotope_data"] = [
                 (atom_name(*za), text, "") for za, text in self.isotope_data.items()
+            ]
+        if self.activities and isotopes:
+            times, unit = self.in_units(self.activity_times, "time")
+            totals = {n: a.sum(axis=1) for n, a in self.activities.items()}
+            total = sum(totals.values())
+            floor = SUMMARY_ACTIVITY * total
+            sections["activity"] = [
+                ("time", times, f"{unit} after the end of the irradiation"),
+                ("total", total, "Bq at each time"),
+                *(
+                    (nuclide_name(*n), activity, "Bq")
+                    for n, activity in totals.items()
+                    if np.any(activity > floor)
+                ),
             ]
         key_width = max(len(name) for entries in sections.values() for name, _, _ in entries)
         comment_column = key_width + 19  # Room for " = " and a 16-character value

@@ -198,6 +198,10 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             every beam particle the mean energy at each depth, moving along the axis.
         isotopes: Whether to calculate the rate at which each nuclide is made in the target
             (see calculate_isotopes). False by default.
+        irradiation_time: With isotopes, how long the beam is on [s], at a constant current, to
+            calculate the activity of the target when it ends (see calculate_activity).
+            Default: None, no activity.
+        cooling_times: Times after the irradiation [s] to calculate the activity at too.
     """
 
     def __init__(
@@ -222,6 +226,8 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         particle="neutron",
         straggling=False,
         isotopes=False,
+        irradiation_time=None,
+        cooling_times=(),
     ):
         t0 = time.time()
 
@@ -271,6 +277,8 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         if not isinstance(isotopes, (bool, np.bool_)):
             raise ValueError(f"{self.name}: isotopes must be true or false, got {isotopes!r}")
         self.isotopes = bool(isotopes)
+        self.irradiation_time = None if irradiation_time is None else float(irradiation_time)
+        self.cooling_times = sorted({float(t) for t in cooling_times})
         # The entries as given (names or directories) and what each resolves to
         try:
             self.nuclear_data_given, self.nuclear_data = resolve_nuclear_data(nuclear_data)
@@ -350,6 +358,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         self.calculate_beam_power()
         self.bin_neutrons()
         self.calculate_isotopes()
+        self.calculate_activity()
         self.check_yield()
         self.check_position_mesh()
 
@@ -417,6 +426,15 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             (self.beam_current is None) != (self.requested_yield_total is None),
             "give exactly one of beam_current and yield_total; the other is calculated",
         )
+        if self.irradiation_time is None:
+            require(not self.cooling_times, "cooling_times needs irradiation_time")
+        else:
+            require(self.isotopes, "irradiation_time needs isotopes = true")
+            require(0 < self.irradiation_time < np.inf, "irradiation_time must be positive")
+            require(
+                all(0 <= t < np.inf for t in self.cooling_times),
+                "cooling_times must not be negative",
+            )
         if self.beam_current is not None:
             require(self.beam_current > 0, "beam_current must be positive")
         if self.requested_yield_total is not None:

@@ -33,7 +33,9 @@ is funded by SHINE Technologies.
 - **Straggling** (optional, `straggling = true`): the spread of the beam's energy and direction
   as it slows down.
 - **Isotope production** (optional, `isotopes = true`): the rate at which the beam makes each
-  nuclide in the target, isomers such as ⁹⁹ᵐTc included, along the beam and in total.
+  nuclide in the target, isomers such as ⁹⁹ᵐTc included, along the beam and in total. With
+  `irradiation_time = "6 h"`, and `cooling_times = ["1 h", "7 d"]` for times after it, also the
+  activity of the target, with the feeding of each nuclide by the decay of others.
 - **Solving for a setting:** give the beam energy wanted at the backstop, and the code finds
   a region's length, pressure, or density; give the neutron yield wanted, and it finds the
   beam current.
@@ -173,6 +175,8 @@ including:
   [Dellepiane et al.](https://arxiv.org/abs/2610.36949), the ⁹⁹ᵐTc yields they calculated for
   four targets are reproduced within 3%. With an evaluation, the yields are as good as its cross
   sections: TENDL-2025's give 15% less in a thick target at 18 MeV.
+- **Activity:** agrees with the exact solutions of single decay chains and with OpenMC's depletion
+  solver, to better than 10⁻¹¹ (tested in `tests/test_decay.py`).
 - **Reference results:** yields for D/T gas targets are pinned, so that any change in them is
   deliberate.
 
@@ -190,10 +194,12 @@ including:
   axis (a 36 mrad divergence tilts them by about 2°, the same order as straggling). With
   `straggling = true`, their directions are spread over the divergence too, though not in step
   with their distance from the axis.
-- **Isotope production** counts only what the beam makes directly, as a rate [atoms/s]: with
-  no decay (for a radioactive nuclide the rate is also its saturation activity, in Bq), no
-  feeding from the decay of others, and no reactions of neutrons or other secondary
-  particles. The beam's own nuclide and the target's are left out, as most of those are
+- **Isotope production** counts only what the beam makes directly, as a rate [atoms/s] (for a
+  radioactive nuclide also its saturation activity, in Bq, if nothing feeds it), with no reactions of
+  neutrons or other secondary particles. The activity (`irradiation_time`) is for a constant beam current;
+  what is made stays where it is made, the beam uses none of it up, and the target's own
+  radioactivity, such as its tritium's, is not included. The products of spontaneous fission are left
+  out. The beam's own nuclide and the target's are left out, as most of those are
   scattered. Fission products are not given by the evaluations. With only the built-in data,
   just the neutron-producing reactions count. A warning says where products are missing or do not
   add up, as for p + ⁹Be in ENDF/B and p + ¹⁸O in JENDL-5, and where an evaluation is passed

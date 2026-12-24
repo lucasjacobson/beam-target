@@ -1,5 +1,5 @@
 """Units: the code works in eV (beam and neutron energies), A (current), Pa (pressure), K
-(temperature), rad (divergence), W (power), cm (lengths), g/cm3 (density), and degrees
+(temperature), rad (divergence), W (power), cm (lengths), g/cm3 (density), s (times), and degrees
 (emission angles). UNITS lists the units input files may use and results are reported in,
 with their factors to those; parse reads a value with its unit, such as "280 keV"."""
 
@@ -55,6 +55,11 @@ UNITS = {
     "g/cm3": ("density", 1.0, 0.0),
     "kg/m3": ("density", 1e-3, 0.0),
     "g/L": ("density", 1e-3, 0.0),
+    "s": ("time", 1.0, 0.0),
+    "min": ("time", 60.0, 0.0),
+    "h": ("time", 3600.0, 0.0),
+    "d": ("time", 86400.0, 0.0),
+    "y": ("time", 365.25 * 86400.0, 0.0),
 }
 
 # The units BeamTarget reports its results in unless told otherwise (see BeamTarget's units)
@@ -69,6 +74,7 @@ DEFAULT_UNITS = {
     "length": "cm",  # Along the beam
     "radius": "cm",  # Beam and wall radii
     "density": "g/cm3",
+    "time": "h",  # Irradiation and cooling
 }
 
 _VALUE_WITH_UNIT = re.compile(
@@ -118,6 +124,7 @@ def example(quantity):
         "angle": "30 mrad",
         "length": "50 cm",
         "density": "1.848 g/cm3",
+        "time": "12 h",
     }[quantity]
 
 

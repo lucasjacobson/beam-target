@@ -266,6 +266,8 @@ beam_energy_entry = "2.5 MeV"
 beam_current      = "1 mA"
 regions           = ["Li_film"]
 isotopes          = true
+irradiation_time  = "8 h"            # also the activity when the beam is turned off
+cooling_times     = ["1 h", "30 d"]  # and after these times
 
 # A denser target: the beam stops about 85 cm in, so no beam power reaches the backstop
 [cases.DT50_beam_stops]
