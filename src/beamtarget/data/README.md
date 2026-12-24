@@ -335,7 +335,8 @@ the center-of-mass frame to the lab with relativistic kinematics where needed, g
 spectrum on the output (angle, energy) mesh, exactly conserving the total. Supported
 representations (ENDF-102): LAW=1 (continuum: Kalbach-Mann, with the slope from the
 systematics or given; Legendre; isotropic), LAW=2 (two-body reactions to one level, Legendre or
-tabulated) and LAW=7 (lab-frame tables), with linear or unit-base interpolation between
+tabulated), LAW=3 (the same, isotropic), LAW=6 (N-body phase space, such as D(p,np)H) and
+LAW=7 (lab-frame tables), with linear or unit-base interpolation between
 incident energies. The beam also loses particles to nuclear reactions (the non-elastic cross
 section) on its way; their power is deposited in the target.
 
@@ -396,6 +397,13 @@ term must not, because the transport code models the target. The spectra agree t
 protons on thick beryllium (ENDF/B-VII.0), MCNP 6.2's escaping neutrons (10¹⁰ histories, 5° cones,
 0.1 MeV bins) follow the calculated spectra, fine structure and upper edges included. These
 comparisons test the calculation, not the data, which MCNP shares.
+
+MCNP cannot test the spectrum of D(p,np)H, which the evaluations give as three-body phase space
+(LAW=6). For 20 MeV protons on thick deuterium with FENDL-3.2c, the yields agree within 0.5%,
+but MCNP 6.3 emits the neutrons evenly in all lab directions and up to about 9 MeV, as if the
+center of mass stood still and breaking up the deuteron cost no energy (its spectra are
+reproduced within statistics by assuming both). This code's agree with breakup events sampled
+from three-body kinematics (tested in `tests/test_endf.py`): mostly forward, and up to 17.7 MeV.
 
 **Compared with measurements.** These test the data. For 40 MeV deuterons on thick natural
 lithium (Hagiwara et al., 2005), FENDL-3.2c (JENDL/DEU-2020) gives the total yield and the 0°

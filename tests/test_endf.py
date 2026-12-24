@@ -20,6 +20,7 @@ from beamtarget.endf import (
     find_evaluation,
     separation_energy,
 )
+from beamtarget.nuclear import two_body_energy_range
 from beamtarget.units import KEV, MEV, MILLIAMPERE, MILLIRADIAN, TORR, ZERO_CELSIUS
 
 DATA = Path(__file__).parent / "data" / "endf"
@@ -680,7 +681,70 @@ def test_spectra_integrated_exactly_over_bins(histogram):
     assert exact.sum() == pytest.approx(total, rel=1e-12)
 
 
-# --- Sums and files without reactions ---------------------------------------------------------
+# --- Phase space (LAW=6), isotropic two-body (LAW=3), and files that cannot be used -----------
+
+P_D2 = ENDFB / "protons" / "p-001_H_002.endf"
+
+
+def test_phase_space_matches_three_body_kinematics():
+    """D(p,np)H neutrons (LAW=6) against breakup events sampled here from relativistic
+    three-body phase space, which conserve energy and momentum: the same mean energy and
+    distributions in lab angle and energy."""
+    x = NeutronProduction(P_D2)
+    assert [(c.mt, c.law, c.frame) for c in x.channels] == [(28, 6, "cm")]
+    E, n = 20.0, 1_000_000
+    m_p, m_d, m_n = (endf.nuclear_mass(*za) for za in ((1, 1), (1, 2), (0, 1)))
+    root_s = np.sqrt((m_p + m_d) ** 2 + 2 * m_d * E)
+
+    def momentum(m, m1, m2):
+        """CM momentum of a mass m decaying into m1 and m2."""
+        return np.sqrt((m**2 - (m1 + m2) ** 2) * (m**2 - (m1 - m2) ** 2)) / (2 * m)
+
+    rng = np.random.default_rng(1)
+    m_pp = rng.uniform(2 * m_p, root_s - m_n, n)  # Mass of the two protons together
+    p = momentum(root_s, m_n, m_pp)
+    weight = p * momentum(m_pp, m_p, m_p)  # Three-body phase space per unit m_pp
+    mu = rng.uniform(-1, 1, n)
+    e = np.sqrt(p**2 + m_n**2)
+    beta = np.sqrt(E * (E + 2 * m_p)) / (E + m_p + m_d)
+    gamma = 1 / np.sqrt(1 - beta**2)
+    E_lab = gamma * (e + beta * p * mu) - m_n
+    angle = np.degrees(np.arctan2(p * np.sqrt(1 - mu**2), gamma * (p * mu + beta * e)))
+
+    angles, edges = np.arange(0, 181, 20.0), np.arange(0, 19.0, 1.0)
+    events = np.histogram2d(angle, E_lab, [angles, edges], weights=weight / weight.sum())[0]
+    spectrum, total = x.lab_spectrum(E, angles, edges)
+    assert total == pytest.approx(x.production_cross_section(E), rel=1e-12)
+    np.testing.assert_allclose(spectrum / total, events, atol=1.5e-3)
+    np.testing.assert_allclose(spectrum.sum(axis=1) / total, events.sum(axis=1), atol=2e-3)
+    assert E_lab.max() <= x.max_lab_energy(E) < E_lab.max() * 1.01
+
+
+def test_phase_space_at_the_threshold():
+    """Where the cross section starts, the neutrons move with the center of mass."""
+    x = NeutronProduction(P_D2)
+    E = 3.3390  # Just below the threshold by the masses; the file's is 3.3371 MeV
+    edges = np.arange(0, 1.01, 0.1)
+    spectrum, total = x.lab_spectrum(E, np.arange(0, 181, 10.0), edges)
+    assert total == pytest.approx(x.production_cross_section(E)) and total > 0
+    # At the speed of the center of mass, a third of the proton's: a ninth of its energy
+    assert spectrum[0, 3] == pytest.approx(total)
+
+
+def test_isotropic_two_body_channels(unpacked):
+    """ENDF/B-VIII.1's 18O(a,n) levels (LAW=3) are two-body lines, isotropic in the CM: even
+    in lab energy between the kinematic limits."""
+    x = NeutronProduction(unpacked("ENDF-B-VIII.1") / "alphas" / "a-008_O_018.endf")
+    levels = [c for c in x.channels if 50 <= c.mt <= 54]
+    assert len(levels) == 5 and all(c.law == 2 and c.frame == "cm" for c in levels)
+    x.channels = levels[:1]
+    E = 5.0
+    m1, m2, m_n = (endf.nuclear_mass(*za) for za in ((2, 4), (8, 18), (0, 1)))
+    low, high = two_body_energy_range([E], m1, m2, m_n, m1 + m2 - m_n - levels[0].q)
+    edges = np.linspace(low[0], high[0], 11)
+    spectrum, total = x.lab_spectrum(E, np.arange(0, 181, 10.0), edges)
+    assert total == pytest.approx(levels[0].production(E), rel=1e-9)
+    np.testing.assert_allclose(spectrum.sum(axis=0), total / 10, rtol=1e-6)
 
 
 def test_total_production_is_not_a_reaction():

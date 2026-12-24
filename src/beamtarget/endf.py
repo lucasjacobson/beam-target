@@ -16,6 +16,11 @@ Supported neutron distributions (ENDF-102 section 6.2):
 - LAW=2, discrete two-body reactions (such as (p,n) to one level of the residual nucleus):
   Legendre (LANG=0) or tabulated (LANG=12) center-of-mass angular distributions; the
   neutron energy follows from the kinematics, with the channel's Q value (QI in MF=3).
+- LAW=3, the same with an isotropic center-of-mass angular distribution.
+- LAW=6, N-body phase space (such as the breakup D(p,np)H): isotropic in the center of mass, with
+  the energy distribution sqrt(E') (E_max - E')^(3n/2 - 4) of n particles sharing the available
+  energy. E_max is the neutron's highest energy by relativistic kinematics, with the channel's Q
+  value (ENDF-102 gives its nonrelativistic limit, 1.7% higher for 150 MeV p + D).
 - LAW=7, lab-frame angle-energy tables: an outgoing-energy distribution at each of a set of
   lab cosines.
 
@@ -90,6 +95,11 @@ SUMS = {4: range(50, 92), 103: range(600, 650), 104: range(650, 700), 105: range
 # Total production of neutrons, photons, p, d, t, 3He, and alphas (MT=201-207): sums over the
 # channels weighted by their yields, not reactions of their own
 PRODUCTION = range(201, 208)
+
+# Points of the LAW=6 (phase-space) energy distribution, and the least top energy it is given
+# [MeV] (where the cross section starts slightly below the threshold of the kinematics)
+PHASE_SPACE_POINTS = 201
+PHASE_SPACE_MIN_TOP = 1e-6
 
 
 def _number(field):
@@ -535,6 +545,35 @@ class _Channel:
                 (w, hi, top / hi.top if hi.top > 0 else 1.0)]  # fmt: skip
 
 
+class _PhaseSpaceChannel(_Channel):
+    """A LAW=6 channel: a neutron and n - 1 other bodies sharing the available energy by phase
+    space, isotropic in the center of mass, with CM neutron energies E' distributed as
+    sqrt(E') (E_max - E')^(3n/2 - 4) up to E_max (ENDF-102, LAW=6). The shape is the same
+    at every beam energy, so one distribution, tabulated on [0, 1], is stretched to E_max."""
+
+    def __init__(self, mt, xs, yield_, bodies, masses, q):
+        # Points even in t with x = sin^2 t: close together at both ends, where the
+        # distribution can rise as a square root
+        x = np.sin(np.linspace(0, np.pi / 2, PHASE_SPACE_POINTS)) ** 2
+        x[-1] = 1.0
+        f = np.sqrt(x) * (1 - x) ** (1.5 * bodies - 4)
+        shape = _Continuum(x, f, 2, "isotropic", np.empty((len(x), 0)))
+        super().__init__(mt, 6, xs, yield_, "cm", np.array([0.0]), [shape], True, q=q)
+        self.masses = masses  # Beam and target [MeV]
+
+    def top(self, E):
+        """The neutron's highest CM energy [MeV] at beam energy E [MeV]: when the other bodies
+        recoil together, with the mass left by the Q value."""
+        m1, m2 = self.masses
+        rest = m1 + m2 - M_NEUTRON - self.q
+        s = (m1 + m2) ** 2 + 2 * m2 * E
+        top = (s + M_NEUTRON**2 - rest**2) / (2 * np.sqrt(s)) - M_NEUTRON
+        return max(top, PHASE_SPACE_MIN_TOP)
+
+    def mixture(self, E):
+        return [(1.0, self.distributions[0], self.top(E))]
+
+
 class NeutronProduction:
     """The neutron production of one beam particle on one target nuclide, from an ENDF-6
     evaluation, with every neutron-producing channel merged.
@@ -611,13 +650,23 @@ class NeutronProduction:
             elif law == 2:
                 incident, dists, unit_base = self._read_law2(r, mt)
                 frame = "cm"  # LAW=2 is always in the center-of-mass frame
+            elif law == 3:  # Two-body and isotropic (no data): LAW=2 with no Legendre terms
+                incident, dists, unit_base = np.array([0.0]), [_TwoBody(0, [])], False
+                law, frame = 2, "cm"
+            elif law == 6:
+                bodies = int(r.cont()[5])
+                if bodies not in (3, 4, 5):
+                    raise NotImplementedError(f"{self.path}: MT={mt} LAW=6 has {bodies} bodies")
+                masses = (BEAMS[self.beam].mass, nuclear_mass(*self.target))
+                channels.append(_PhaseSpaceChannel(mt, xs, yield_, bodies, masses, qi))
+                continue
             elif law == 7:
                 incident, dists, unit_base = self._read_law7(r, mt)
                 frame = "lab"
             else:
                 raise NotImplementedError(
-                    f"{self.path}: MT={mt} neutrons use LAW={law}; only LAW=1, 2 and 7 are "
-                    "supported"
+                    f"{self.path}: MT={mt} neutrons use LAW={law}; only LAW=1, 2, 3, 6 "
+                    "and 7 are supported"
                 )
             channels.append(_Channel(mt, law, xs, yield_, frame, incident, dists, unit_base, q=qi))
         return channels
@@ -782,7 +831,7 @@ class NeutronProduction:
 
     @property
     def has_two_body(self):
-        """Whether any channel is two-body (LAW=2: discrete levels)."""
+        """Whether any channel is two-body (LAW=2 or 3: discrete levels; law is 2 for both)."""
         return any(c.law == 2 for c in self.channels)
 
     def lab_spectrum(

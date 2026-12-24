@@ -2114,7 +2114,7 @@ class BeamTarget:
         coef = density[idx] * 1e-24 * self.dx[idx] * self.beam_fraction_mids[idx]
         rows = self._output_position_index()[idx]
 
-        # Smooth channels, interpolated between beam energies: continua (LAW=1) and lab-frame
+        # Smooth channels, interpolated between beam energies: continua (LAW=1, 6) and lab-frame
         # tables (LAW=7), each on its own grid of beam energies
         laws = {c.law for c in production.channels if c.law != 2}
         for group in ({law for law in laws if law != 7}, {7} & laws):
