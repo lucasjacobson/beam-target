@@ -38,6 +38,10 @@ is funded by SHINE Technologies.
   evaluation tells them from the ground state, with a warning where it does not. With
   `irradiation_time = "6 h"`, and `cooling_times = ["1 h", "7 d"]` for times after it, also the
   activity of the target, with the feeding of each nuclide by the decay of others.
+  Measured or recommended cross sections can take the place of an evaluation's:
+  `isotope_cross_sections = { 100Mo = { 99mTc = "mo100.txt" } }` gives, for a target isotope and
+  a nuclide made from it, a text file with the beam energy [MeV] and the cross section [mb] in its
+  first two columns.
 - **Solving for a setting:** give the beam energy wanted at the backstop, and the code finds
   a region's length, pressure, or density; give the neutron yield wanted, and it finds the
   beam current.

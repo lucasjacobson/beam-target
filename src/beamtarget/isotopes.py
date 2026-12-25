@@ -18,12 +18,13 @@ not given by these files.
 
 import functools
 import os
+import re
 from collections import defaultdict
 
 import numpy as np
 
 from .endf import NSUB_BEAMS, SUMS, ParticleProduction, _Records, _sections
-from .nuclear import BEAMS, atom_name
+from .nuclear import BEAMS, atom_name, parse_atom
 
 N, P, D, T, H, A = (0, 1), (1, 1), (1, 2), (1, 3), (2, 3), (2, 4)
 # The particles each reaction emits (ENDF-102 appendix B)
@@ -44,6 +45,7 @@ UNBOUND = {
 # Sections of MF=3 that are not a reaction of their own: totals, elastic scattering, sums, and
 # production of a particle (from MT=201)
 NOT_CHANNELS = {1, 2, 3, 10, 27, 101, *range(201, 600)}
+_ISOMER = re.compile(r"^(\d+)m([2-9]?)([A-Z][a-z]?)$")
 
 
 def nuclide_name(Z, A, isomer=0):
@@ -54,6 +56,57 @@ def nuclide_name(Z, A, isomer=0):
         return name
     symbol = atom_name(Z)
     return f"{A}m{isomer if isomer > 1 else ''}{symbol}"
+
+
+def parse_nuclide(name):
+    """The (Z, A, isomer) of a nuclide's name, the reverse of nuclide_name."""
+    isomer = 0
+    if m := _ISOMER.match(name):
+        name, isomer = m.group(1) + m.group(3), int(m.group(2) or 1)
+    Z, A = parse_atom(name)
+    if A is None:
+        raise ValueError(f"{name!r} needs a mass number")
+    return Z, A, isomer
+
+
+def read_cross_section(path):
+    """Read a table of cross sections: the beam energy [MeV] and the cross section [mb] at the
+    start of each line, separated by spaces, tabs, commas, or semicolons. Further columns (such as
+    uncertainties), blank lines, comments (#), and header lines before the first numbers are
+    skipped. Returns (energies [MeV], cross sections [b])."""
+    points = []
+    with open(path, encoding="utf-8-sig") as f:
+        for number, line in enumerate(f, 1):
+            fields = re.split(r"[\s,;]+", line.split("#")[0].strip(" \t\r\n,;"))
+            if fields == [""]:
+                continue
+            try:
+                points.append((float(fields[0]), float(fields[1])))
+            except (ValueError, IndexError):
+                if points:
+                    raise ValueError(
+                        f"{path}, line {number}: expected an energy [MeV] and a cross section "
+                        f"[mb], got {line.strip()!r}"
+                    ) from None
+    if len(points) < 2:
+        raise ValueError(f"{path}: needs at least two lines of energy [MeV], cross section [mb]")
+    E, sigma = np.array(points).T
+    if not (np.all(np.isfinite(points)) and np.all(np.diff(E) > 0) and E[0] >= 0):
+        raise ValueError(f"{path}: the energies must increase from line to line")
+    if np.any(sigma < 0) or not np.any(sigma > 0):
+        raise ValueError(f"{path}: the cross sections must not be negative, or all zero")
+    return E, sigma / 1000
+
+
+def replace_cross_section(sigmas, nuclide, sigma):
+    """Replace the cross section of making a nuclide in sigmas ({(Z, A, isomer): array}, changed in
+    place) by sigma. The sum with the other states of the nuclide is kept for an isomer, since
+    some evaluations count it as the ground state: what is left of it goes to the ground state."""
+    ground = (*nuclide[:2], 0)
+    if nuclide != ground and ground in sigmas:
+        left = sigmas[ground] + sigmas.get(nuclide, 0) - sigma
+        sigmas[ground] = np.maximum(left, 0)
+    sigmas[nuclide] = sigma
 
 
 class IsotopeProduction:

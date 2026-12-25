@@ -179,7 +179,7 @@ The key inputs and results as TOML, with units in comments, in these tables:
   target, carried onto the wall by scraping, lost to nuclear reactions, and reaching the
   backstop), and the fractions of the beam and of the neutrons lost.
 - `[isotopes]` (with `isotopes` only): the total rate of each nuclide made in the target
-  [atoms/s], largest first, and `[isotope_data]`: the nuclear data for each target isotope.
+  [atoms/s], largest first, and `[isotope_data]`: the nuclear data for each target isotope, with the files of `isotope_cross_sections`.
 - `[activity]` (with `irradiation_time` only): the activity of the target [Bq] at the end of the
   irradiation and after each of the `cooling_times`, in total and for each nuclide with over 10⁻⁶ of it
   at any of those times (`source.h5` has them all).

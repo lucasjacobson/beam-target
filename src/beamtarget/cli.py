@@ -123,6 +123,10 @@ OPTIONAL_CASE_SETTINGS = {
     # and at a list of times after it (see decay.py)
     "irradiation_time": None,
     "cooling_times": None,
+    # With isotopes, files of cross sections (energy [MeV], cross section [mb]) to use in place of
+    # the evaluation's: {target isotope: {nuclide made: file}}, the files relative to the input
+    # file's directory
+    "isotope_cross_sections": None,
     # Nuclear-data libraries, searched in order for each target isotope: "drosg" (the built-in
     # two-body reactions), names of libraries defined in the user's configuration file (see
     # config.py), or directories of evaluated files (relative to the input file's directory).
@@ -370,6 +374,26 @@ def _read_nuclear_data(where, entries, input_path, config):
     ]
 
 
+def _read_isotope_files(where, tables, input_path):
+    """Check an isotope_cross_sections table and return it with the files' paths made absolute
+    (relative ones are taken from the input file's directory)."""
+    base = os.path.dirname(os.path.abspath(input_path))
+    if tables is None:
+        return None
+    if not isinstance(tables, dict) or not all(
+        isinstance(files, dict) and all(isinstance(file, str) for file in files.values())
+        for files in tables.values()
+    ):
+        raise InputError(
+            f"{where}: isotope_cross_sections must give a file for each target isotope and nuclide "
+            f'made, such as {{ 100Mo = {{ 99mTc = "mo100.txt" }} }}, got {tables!r}'
+        )
+    return {
+        target: {product: os.path.join(base, file) for product, file in files.items()}
+        for target, files in tables.items()
+    }
+
+
 def load_input(path):
     """Read a TOML input file and return {case name: settings}.
 
@@ -581,6 +605,9 @@ def load_input(path):
                 "isotopes": s["isotopes"],
                 "irradiation_time": irradiation,
                 "cooling_times": cooling,
+                "isotope_cross_sections": _read_isotope_files(
+                    where, s["isotope_cross_sections"], path
+                ),
                 "beam_energy_backstop": backstop,
                 "nuclear_data": nuclear_data,
                 "units": units,

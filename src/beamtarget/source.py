@@ -62,8 +62,16 @@ import numpy as np
 
 from . import stopping
 from .config import resolve_nuclear_data
+from .isotopes import nuclide_name
 from .material import Material, Region, get_molecule_density
-from .nuclear import BEAMS, PARTICLES, atomic_mass, beam_key, two_body_energy_range
+from .nuclear import (
+    BEAMS,
+    PARTICLES,
+    atom_name,
+    atomic_mass,
+    beam_key,
+    two_body_energy_range,
+)
 from .openmc_source import gaussian_radial_density
 from .plots import Plots
 from .reaction_data import ReactionData
@@ -202,6 +210,9 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             calculate the activity of the target when it ends (see calculate_activity).
             Default: None, no activity.
         cooling_times: Times after the irradiation [s] to calculate the activity at too.
+        isotope_cross_sections: With isotopes, cross sections to use in place of the evaluation's,
+            such as measured ones: {target isotope: {nuclide made: file}}, for example
+            {"100Mo": {"99mTc": "mo100.txt"}} (see isotopes.read_cross_section).
     """
 
     def __init__(
@@ -228,6 +239,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         isotopes=False,
         irradiation_time=None,
         cooling_times=(),
+        isotope_cross_sections=None,
     ):
         t0 = time.time()
 
@@ -279,6 +291,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         self.isotopes = bool(isotopes)
         self.irradiation_time = None if irradiation_time is None else float(irradiation_time)
         self.cooling_times = sorted({float(t) for t in cooling_times})
+        self.isotope_cross_sections = self._read_isotope_cross_sections(isotope_cross_sections)
         # The entries as given (names or directories) and what each resolves to
         try:
             self.nuclear_data_given, self.nuclear_data = resolve_nuclear_data(nuclear_data)
@@ -435,6 +448,26 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
                 all(0 <= t < np.inf for t in self.cooling_times),
                 "cooling_times must not be negative",
             )
+        require(
+            self.isotopes or not self.isotope_cross_sections,
+            "isotope_cross_sections needs isotopes = true",
+        )
+        present = {za for m in self.materials for za, f in m.isotope_fractions.items() if f > 0}
+        beam = BEAMS[self.beam]
+        for za, products in self.isotope_cross_sections.items():
+            target = atom_name(*za)
+            require(za in present, f"isotope_cross_sections: there is no {target} in the target")
+            for nuclide, (path, E, _) in products.items():
+                require(
+                    nuclide[0] <= za[0] + beam.Z and nuclide[1] <= za[1] + beam.A,
+                    f"isotope_cross_sections: {beam.description}s cannot make "
+                    f"{nuclide_name(*nuclide)} from {target}",
+                )
+                require(
+                    E[-1] >= self.beam_energy_entry / MEV * (1 - 1e-9),
+                    f"isotope_cross_sections: {path} ends at {E[-1]:g} MeV, below the beam energy "
+                    f"at entry ({self.beam_energy_entry / MEV:g} MeV)",
+                )
         if self.beam_current is not None:
             require(self.beam_current > 0, "beam_current must be positive")
         if self.requested_yield_total is not None:

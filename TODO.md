@@ -9,14 +9,16 @@ What the code leaves out on purpose is described under
 - [ ] Find a better measurement of D/T gas target yields. One tritium gas target agrees within its 17%
       uncertainty, but another from the same group gives less than a third of the calculated yield
       (see the data README). Their full papers may say why.
-- [ ] Find out why FENDL-3.2c gives only 77–78% of Lone's 0° yields for deuterons on thick beryllium
-      at 14.8–23 MeV.
+- [ ] Find another measurement of the neutrons below 2 MeV from deuterons on thick beryllium. FENDL-3.2c
+      gives about a third of Lone's there, which is most of why its 0° yields are 77–78% of theirs
+      (see the data README).
 
 ## Features
 
 - [ ] Tilt the particles' directions with the beam's divergence, in step with their distance from the
       axis. By default it only grows the beam radius; `straggling = true` spreads the directions, but
-      not in step.
+      not in step. An SDEF card and OpenMC's independent sources cannot tie a direction to a radius,
+      so this needs a compiled source or a particle file.
 - [ ] Find a source of fission neutrons for the beams and actinides whose evaluations leave them out,
       such as deuterons on uranium. The code only warns now.
 - [ ] Look for a way to keep more of the correlation between position, angle, and energy in MCNP,
@@ -56,11 +58,8 @@ Features:
 Checks:
 
 - [ ] Compare ¹⁸F from ¹⁸O(p,n) and ⁶⁴Cu from ⁶⁴Ni(p,n) with the IAEA's recommended yields. Only
-      ⁹⁹ᵐTc has been compared with published data.
-
-Features:
-
-- [ ] Accept measured or recommended cross sections, such as the IAEA's, in place of an evaluation.
+      ⁹⁹ᵐTc has been compared with published data. `isotope_cross_sections` can take the IAEA's
+      tables, but its site has to be read by hand.
 
 ## Release and upkeep
 

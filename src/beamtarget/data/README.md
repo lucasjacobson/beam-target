@@ -443,7 +443,15 @@ from three-body kinematics (tested in `tests/test_endf.py`): mostly forward, and
 lithium (Hagiwara et al., 2005), FENDL-3.2c (JENDL/DEU-2020) gives the total yield and the 0°
 yield within 3%, and yields 5-37% high at 10-110°, while TENDL-2025 gives only 7% of the 0°
 yield. For thick ⁷Li at 8-23 MeV (Lone et al., 1977), FENDL-3.2c is within 0-13% at 0°
-above 8 MeV; for thick beryllium at 14.8-23 MeV, it gives 77-78% of Lone's 0° yields. The p + ⁹Be evaluation that ENDF/B, FENDL-3.2c, and TENDL-2021 share gives 65-73%
+above 8 MeV; for thick beryllium at 14.8-23 MeV, it gives 77-78% of Lone's 0° yields.
+Nearly all of that shortfall is in neutrons below 2.3 MeV, which are 30%, 25%, and 20% of Lone's
+above 0.3 MeV at 14.8, 18, and 23 MeV (figure 9 of [Lone's report](https://nvlpubs.nist.gov/nistpubs/Legacy/IR/nbsir77-1279.pdf)),
+but 13%, 10%, and 8% of FENDL's: FENDL gives about 0.3 of the measured yield below 2.3 MeV and
+0.97, 0.93, and 0.90 above it, where Lone's systematic uncertainty is up to 15%. Below 2 MeV it is larger, as
+the detector's efficiency there depends on its threshold, so the comparison does not show which of the two is
+wrong. Measurements of thick beryllium disagree by 25-40% among themselves
+([Morrell et al., 2023](https://arxiv.org/abs/2212.00218)). TENDL-2025 gives only 0.15-0.17 of FENDL's 0° yield.
+The p + ⁹Be evaluation that ENDF/B, FENDL-3.2c, and TENDL-2021 share gives 65-73%
 of the total yields measured at 62-65 MeV, and 64-81% of Lone's 0° yields at 14.8-23 MeV, but
 113% of a 0° yield at 16 MeV derived from Brede et al. (1989): the measurements of p + ⁹Be
 disagree among themselves too. For ⁷Li(p,n) at 1.97-2.18 MeV (Bikchurina et al., 2021), DROSG
@@ -638,6 +646,13 @@ JENDL-5 is closer from 12 MeV up, and TENDL-2025 below. FENDL-3.2c does not tell
 it counts as ⁹⁹Tc, with no ⁹⁹ᵐTc (a warning says so, as for any isomer that lives for a minute or more
 and whose nuclide is over 1% of what the evaluation makes), and its total is about a third of the others'. ENDF/B-VIII.1 has no
 protons on ¹⁰⁰Mo.
+
+`isotope_cross_sections` puts measured or recommended cross sections, such as these, in place of
+an evaluation's, for one target isotope and one nuclide made from it. The table is linear
+between its points and 0 below the first, and must reach the beam energy at entry. For an isomer,
+the evaluation's sum with the ground state is kept, so that an evaluation that counts the isomer
+as the ground state does not count it twice: the ground state gets what is left. Everything else
+the beam makes still comes from the evaluation. The particles emitted do not change.
 
 ### Choosing data
 

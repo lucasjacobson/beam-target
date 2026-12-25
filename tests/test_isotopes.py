@@ -12,7 +12,16 @@ from regression_cases import BE, C12, LIBRARIES, unpacked_library
 from beamtarget import BeamTarget, Material, Region, load_input
 from beamtarget.cli import run_case
 from beamtarget.endf import find_evaluation, load_evaluation
-from beamtarget.isotopes import EMITTED, UNBOUND, IsotopeProduction, load_isotopes, nuclide_name
+from beamtarget.isotopes import (
+    EMITTED,
+    UNBOUND,
+    IsotopeProduction,
+    load_isotopes,
+    nuclide_name,
+    parse_nuclide,
+    read_cross_section,
+    replace_cross_section,
+)
 from beamtarget.units import MEV, MICROAMPERE
 
 MO100 = Material("100Mo", "solid", atoms={"100Mo": 1}, density=10.28)
@@ -52,6 +61,8 @@ def test_names():
     assert nuclide_name(43, 99, 1) == "99mTc"
     assert nuclide_name(72, 178, 2) == "178m2Hf"
     assert nuclide_name(1, 3) == "T"
+    for nuclide in [(42, 99, 0), (43, 99, 1), (72, 178, 2), (1, 3, 0)]:
+        assert parse_nuclide(nuclide_name(*nuclide)) == nuclide
 
 
 def test_channels_conserve_protons_and_neutrons():
@@ -114,39 +125,152 @@ TC99M = np.array(
 ).T  # fmt: skip
 
 
+@pytest.fixture(scope="module")
+def tc99m_file(tmp_path_factory):
+    path = tmp_path_factory.mktemp("cross_sections") / "tc99m.txt"
+    np.savetxt(path, TC99M.T, header="Energy [MeV]  100Mo(p,2n)99mTc [mb]")
+    return path
+
+
 @pytest.mark.parametrize(
     ("energy", "thickness", "density", "hours", "expected"),
     [(18.0, 0.15, 10.28, 1, 0.46), (18.0, 0.15, 10.28, 10, 2.90), (18.0, 0.05, 5.2, 10, 1.68),
      (16.0, 0.05, 5.2, 10, 1.66)],
 )  # fmt: skip
 def test_technetium_yields_of_the_same_cross_sections(
-    monkeypatch, library, energy, thickness, density, hours, expected
+    library, tc99m_file, energy, thickness, density, hours, expected
 ):
     """99mTc activities [GBq/uA] in 99.73% 100Mo (thick, and 0.5 mm pressed pellets), which
     Dellepiane et al. calculated from the cross sections they measured."""
-
-    class Measured:
-        emax = 200.0
-        elastic_only = False
-
-        def nonelastic_cross_section(self, E):
-            return np.ones(len(E))
-
-        def cross_sections(self, E):
-            return {(43, 99, 1): np.interp(E, TC99M[0], TC99M[1] / 1000, left=0)}
-
-        def unbalanced_cross_section(self, E):
-            return np.zeros(len(E))
-
-        def gives_isomers(self, Z, A):
-            return True
-
-    monkeypatch.setattr("beamtarget.reaction_data.load_isotopes", lambda path: Measured())
     material = Material("Mo", "solid", atoms={"100Mo": 0.9973, "98Mo": 0.0027}, density=density)
-    source = protons(material, energy, thickness, [library("TENDL-2025")])
+    source = protons(material, energy, thickness, [library("TENDL-2025")],
+                     isotope_cross_sections={"100Mo": {"99mTc": tc99m_file}})  # fmt: skip
     built_up = 1 - 0.5 ** (hours / 6.0067)
     activity = source.isotope_rates[43, 99, 1].sum() * built_up / 1e9
     assert activity == pytest.approx(expected, rel=0.03)
+
+
+def test_cross_section_replaces_one_nuclide(molybdenum, library, tc99m_file):
+    """A table replaces the 99mTc of an evaluation; the sum with 99Tc and the rest stay."""
+    tables = {"100Mo": {"99mTc": tc99m_file}}
+    source = protons(MO100, 18.0, 0.08, [library("TENDL-2025")], isotope_cross_sections=tables)
+    old, new = molybdenum.isotope_rates, source.isotope_rates
+    assert new[43, 99, 1].sum() > 1.05 * old[43, 99, 1].sum()
+    total = [rates[43, 99, 0] + rates[43, 99, 1] for rates in (old, new)]
+    # Just above the threshold (from bin 12) the table's 99mTc is more than all the 99Tc
+    np.testing.assert_allclose(total[1][:12], total[0][:12], rtol=1e-9)
+    assert old.keys() == new.keys()
+    for nuclide in old:
+        if nuclide[:2] != (43, 99):
+            assert np.array_equal(new[nuclide], old[nuclide])
+    data = tomllib.loads(source.get_summary())["isotope_data"]["100Mo"]
+    assert "TENDL-2025" in data and data.endswith("99mTc from tc99m.txt")
+
+
+def test_cross_section_without_an_evaluation(tc99m_file):
+    """A table is enough: the rate is the integral of its cross section over the slowing down."""
+    source = protons(MO100, 18.0, 0.08, None,
+                     isotope_cross_sections={"100Mo": {"99mTc": tc99m_file}})  # fmt: skip
+    assert set(source.isotope_rates) == {(43, 99, 1)}
+    assert any("what else they make is missing" in w for w in source.warnings)
+    E = np.linspace(source.beam_energy_grid[-1], 18 * MEV, 20001)
+    eps = np.interp(E, *source.stopping_per_region[0])
+    sigma = np.interp(E / MEV, *TC99M) * 1e-27
+    expected = np.trapezoid(sigma / eps, E) * source.particle_rate
+    assert source.isotope_rates[43, 99, 1].sum() == pytest.approx(expected, rel=0.01)
+
+
+def test_replacing_a_state():
+    """The ground state gets what an isomer leaves of the nuclide, but never less than nothing;
+    replacing the ground state leaves the isomer."""
+    ground, isomer = (43, 99, 0), (43, 99, 1)
+    lumped = {ground: np.array([5.0, 1.0])}
+    replace_cross_section(lumped, isomer, np.array([2.0, 3.0]))
+    assert lumped[ground].tolist() == [3, 0] and lumped[isomer].tolist() == [2, 3]
+    apart = {ground: np.array([3.0]), isomer: np.array([2.0])}
+    replace_cross_section(apart, ground, np.array([7.0]))
+    assert apart == {ground: [7], isomer: [2]}
+
+
+def test_reading_cross_sections(tmp_path):
+    path = tmp_path / "xs.csv"
+    path.write_text(
+        "\ufeffEnergy (MeV),Cross section (mb),Uncertainty\n\n# a comment\n5, 0, 0\n"
+        "6.5;100;9\n7\t250 20  # measured\n",
+        encoding="utf-8",
+    )
+    E, sigma = read_cross_section(path)
+    assert E.tolist() == [5, 6.5, 7] and sigma == pytest.approx([0, 0.1, 0.25])
+    for text, message in [
+        ("5 1\n", "at least two lines"),
+        ("5 1\n5 2\n", "must increase"),
+        ("5 1\nsix 2\n", "line 2: expected"),
+        ("5 1\n6 -2\n", "must not be negative"),
+        ("5 0\n6 0\n", "all zero"),
+    ]:
+        path.write_text(text)
+        with pytest.raises(ValueError, match=message):
+            read_cross_section(path)
+
+
+@pytest.mark.parametrize(
+    ("tables", "message"),
+    [
+        ({"98Mo": {"99mTc": "tc99m.txt"}}, "there is no 98Mo in the target"),
+        ({"Mo": {"99mTc": "tc99m.txt"}}, "'Mo' needs a mass number"),
+        ({"100Mo": {"Tc": "tc99m.txt"}}, "'Tc' needs a mass number"),
+        ({"100Mo": {"105Ag": "tc99m.txt"}}, "protons cannot make 105Ag from 100Mo"),
+        ({"100Mo": {"99mTc": "short.txt"}}, "ends at 15 MeV, below the beam energy"),
+        ({"100Mo": {"99mTc": "none.txt"}}, "No such file"),
+    ],
+)  # fmt: skip
+def test_bad_isotope_cross_sections(tmp_path, tc99m_file, tables, message):
+    (tmp_path / "short.txt").write_text("5 0\n15 200\n")
+    folder = {"tc99m.txt": tc99m_file}
+    tables = {t: {n: folder.get(f, tmp_path / f) for n, f in x.items()} for t, x in tables.items()}
+    with pytest.raises(ValueError, match=message):
+        protons(MO100, 18.0, 0.08, None, isotope_cross_sections=tables)
+
+
+def test_cross_sections_that_start_high(tmp_path):
+    """A table that starts well above 0, with the beam slowing below it: a warning."""
+    (tmp_path / "high.txt").write_text("12 200\n20 250\n")
+    source = protons(MO100, 18.0, 0.08, None,
+                     isotope_cross_sections={"100Mo": {"99mTc": tmp_path / "high.txt"}})  # fmt: skip
+    assert any("start at 12 MeV, where they are 80% of their highest" in w for w in source.warnings)
+    with pytest.raises(ValueError, match="isotope_cross_sections needs isotopes = true"):
+        protons(MO100, 18.0, 0.08, None, isotopes=False,
+                isotope_cross_sections={"100Mo": {"99mTc": tmp_path / "high.txt"}})  # fmt: skip
+
+
+def test_isotope_cross_sections_in_an_input_file(tmp_path):
+    """The files are relative to the input file; the case runs from any directory."""
+    (tmp_path / "xs").mkdir()
+    (tmp_path / "xs" / "tc.txt").write_text("6 0\n12 240\n20 230\n")
+    text = """
+[materials.Mo]
+phase = "solid"
+density = "10.28 g/cm3"
+atoms = { 100Mo = 1 }
+[cases.a]
+beam = "proton"
+beam_energy_entry = "18 MeV"
+beam_current = "1 uA"
+beam_radius_entry = "1 mm"
+angle_bin_width = "30 deg"
+energy_bin_width = "0.5 MeV"
+nuclear_data = ["drosg"]
+isotopes = true
+isotope_cross_sections = TABLE
+regions = [{ material = "Mo", length = "0.8 mm", position_bins = 5 }]
+"""
+    path = tmp_path / "input.toml"
+    path.write_text(text.replace("TABLE", '{ 100Mo = { 99mTc = "xs/tc.txt" } }'))
+    source = run_case("a", load_input(path)["a"], tmp_path / "output")
+    assert source.isotope_rates[43, 99, 1].sum() > 0
+    path.write_text(text.replace("TABLE", '{ 100Mo = "xs/tc.txt" }'))
+    with pytest.raises(ValueError, match="must give a file for each target isotope"):
+        load_input(path)
 
 
 def test_straggling_keeps_the_rates(molybdenum, library):
