@@ -138,6 +138,9 @@ def test_technetium_yields_of_the_same_cross_sections(
         def unbalanced_cross_section(self, E):
             return np.zeros(len(E))
 
+        def gives_isomers(self, Z, A):
+            return True
+
     monkeypatch.setattr("beamtarget.reaction_data.load_isotopes", lambda path: Measured())
     material = Material("Mo", "solid", atoms={"100Mo": 0.9973, "98Mo": 0.0027}, density=density)
     source = protons(material, energy, thickness, [library("TENDL-2025")])
@@ -175,6 +178,17 @@ def test_products_an_evaluation_leaves_out(library):
                     regions=[Region(m, 0.05, wall_radius=10.0, position_bins=5)
                              for m in (C12, BE)])  # fmt: skip
     assert any("no evaluation of protons on 12C" in w for w in other.warnings)
+
+
+def test_isomers_an_evaluation_does_not_tell_apart(molybdenum, library):
+    """FENDL's p + 181Ta counts 180mTa and 179mW as their ground states: a warning. TENDL's
+    p + 100Mo gives its isomers: none."""
+    source = protons(Material("Ta", "solid", atoms={"181Ta": 1}, density=16.6), 30.0, 0.1,
+                     [library("FENDL-3.2c")])  # fmt: skip
+    assert (73, 180, 0) in source.isotope_rates and (73, 180, 1) not in source.isotope_rates
+    (message,) = [w for w in source.warnings if "does not tell these isomers" in w]
+    assert "180mTa" in message and "179mW" in message
+    assert not any("isomers" in w for w in molybdenum.warnings)
 
 
 def test_fission_products_are_unknown(library):

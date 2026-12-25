@@ -524,7 +524,7 @@ Particles created per proton stopping in a thick target, against MCNP 6.3 with t
 | | proton | 8.17 × 10⁻⁴ | 8.03 × 10⁻⁴ ± 2.5% | 1.02 |
 | | alpha | 5.50 × 10⁻⁴ | 5.62 × 10⁻⁴ ± 3.0% | 0.98 |
 | ¹⁴N (0.8 g/cm³), 30 MeV, FENDL-3.2c | helion | 1.482 × 10⁻⁴ | 1.520 × 10⁻⁴ ± 2.5% | 0.98 |
-| ⁶Li, 2.4 MeV, ENDF/B-VII.0 | helion | 1.441 × 10⁻⁴ | 1.568 × 10⁻⁴ ± 1.9% | 0.92 |
+| ⁶Li, 2.4 MeV, ENDF/B-VII.0 | helion | 1.441 × 10⁻⁴ | 1.492 × 10⁻⁴ ± 0.6% | 0.97 |
 
 The proton difference for ⁹Be comes from how MCNP 6.3 samples reactions, not from the data or
 this code: MCNP's own data table, folded with the beam's slowing down, gives 7.778 × 10⁻³. The
@@ -542,9 +542,11 @@ Only these two mix the channels at one energy in MCNP's tables for protons, deut
 all of ENDF/B-VII.0's and FENDL-3.2c's were checked, and 60 of TENDL-2021's for each beam. (Some
 TENDL-2025 files do too.)
 
-The helions of ⁶Li differ partly because of the stopping power: MCNP's for protons in lithium is 4%
-lower at 1.5-2.4 MeV, and with it this code gives 1.494 × 10⁻⁴. The remaining 5% (2.5 standard
-deviations) is not explained; the cross sections are the same.
+The helions of ⁶Li differ because of the stopping power: MCNP's for protons in lithium is 4% lower at
+1.5-2.4 MeV, and with it this code gives 1.494 × 10⁻⁴, within 0.2% of MCNP. So does MCNP's own proton
+flux in the target, folded with the cross section. (The MCNP result is from 190 million protons in
+three sets of runs, which give 1.568, 1.460, and 1.506 × 10⁻⁴: more scatter than their errors
+of 1.9%, 0.9%, and 0.9% suggest, so the error of the mean may be somewhat above 0.6%.)
 
 MCNP cannot check two of the sources: its tables for p + T hold no photons, and there is none for
 ³He + ⁷Li. No light-ion result has been compared with measurements.
@@ -624,7 +626,8 @@ The libraries' cross sections over those measured by Dellepiane et al.
 | 18.2 MeV | 237 | 0.72 | 0.80 | 907, 997, 342 |
 
 JENDL-5 is closer from 12 MeV up, and TENDL-2025 below. FENDL-3.2c does not tell the isomer apart: all of
-it counts as ⁹⁹Tc, with no ⁹⁹ᵐTc, and its total is about a third of the others'. ENDF/B-VIII.1 has no
+it counts as ⁹⁹Tc, with no ⁹⁹ᵐTc (a warning says so, as for any isomer that lives for a minute or more
+and whose nuclide is over 1% of what the evaluation makes), and its total is about a third of the others'. ENDF/B-VIII.1 has no
 protons on ¹⁰⁰Mo.
 
 ### Choosing data

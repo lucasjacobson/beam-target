@@ -64,6 +64,14 @@ def half_life(nuclide):
     return None if found is None else found[0]
 
 
+def long_lived_isomers(Z, A, shortest):
+    """The isomers (Z, A, isomer) of a nuclide that live for at least a time [s]."""
+    return [
+        key for key, (half, _) in decay_data().items()
+        if key[:2] == (Z, A) and key[2] > 0 and half >= shortest
+    ]  # fmt: skip
+
+
 def daughters(nuclide):
     """What a nuclide decays to, as [((Z, A, isomer), fraction)], with the alphas and protons
     set free. Fission products and those of an unknown mode are left out."""

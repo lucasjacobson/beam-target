@@ -9,7 +9,7 @@ import re
 import numpy as np
 
 from .config import DROSG, ConfigError, load_config
-from .decay import DecayChains
+from .decay import DecayChains, long_lived_isomers
 from .endf import EndfReaction, describe_evaluation, find_evaluation, load_evaluation
 from .isotopes import load_isotopes, nuclide_name
 from .nuclear import BEAMS, REACTIONS, atom_name, cm_energy, coulomb_barrier, neutron_channels
@@ -23,6 +23,10 @@ ENDF_MISSING_WARNING = 0.01
 # Warn if the products of more than this fraction of an evaluation's reactions are not known (see
 # calculate_isotopes)
 ISOTOPE_MISSING_WARNING = 0.05
+# Warn if an evaluation makes a nuclide that has an isomer living at least this long [s] and does not
+# tell it from the ground state, and the nuclide is more than this fraction of what it makes (not
+# counting p, d, t, 3He and alphas)
+ISOMER_HALF_LIFE, ISOMER_MISSING_WARNING = 60.0, 0.01
 # Warn if more than this fraction of the nuclides made (not counting p, d, t, 3He and alphas) are
 # not in the decay data (see calculate_activity)
 DECAY_MISSING_WARNING = 0.001
@@ -572,6 +576,25 @@ class ReactionData:
                         f"({os.path.basename(path)}) does not account for the products of "
                         f"{unknown / reacting:.0%} of its reactions, so some of its isotope rates "
                         "are missing or wrong"
+                    )
+                made = {n: np.sum(per_bin(s, density)) for n, s in sigmas.items() if n[1] > 4}
+                lumped = [
+                    n for n, rate in sorted(made.items(), key=lambda item: -item[1])
+                    if rate > ISOMER_MISSING_WARNING * sum(made.values())
+                    and not production.gives_isomers(*n[:2])
+                    and long_lived_isomers(*n[:2], ISOMER_HALF_LIFE)
+                ]  # fmt: skip
+                if lumped:
+                    names = [
+                        nuclide_name(*isomer)
+                        for n in lumped
+                        for isomer in long_lived_isomers(*n[:2], ISOMER_HALF_LIFE)
+                    ]
+                    more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+                    messages.append(
+                        f"isotopes: the evaluation of {beam.description}s on {atom_name(*za)} "
+                        f"({os.path.basename(path)}) does not tell these isomers from their ground "
+                        f"states, whose rates include them: {', '.join(names[:5])}{more}"
                     )
             else:
                 reactions = [

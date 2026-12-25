@@ -27,8 +27,6 @@ Checks:
 
 - [ ] Compare the photon yields of ⁹Be (3.56 MeV) and of heavier targets with measurements. Those of
       Li, B, C, F, Na, Mg, Al, Si, and P are done: the evaluations are often far off.
-- [ ] Explain why MCNP makes 5% more helions than this code for 2.4 MeV p + ⁶Li (2.5 standard
-      deviations), after allowing for its stopping power.
 
 Features:
 

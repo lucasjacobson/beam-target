@@ -189,6 +189,13 @@ class IsotopeProduction:
             out.pop(left_out, None)
         return {nuclide: sigma for nuclide, sigma in out.items() if np.any(sigma > 0)}
 
+    def gives_isomers(self, Z, A):
+        """Whether the evaluation tells any isomer of this nuclide from its ground state."""
+        return any(
+            nuclide[:2] == (Z, A) and nuclide[2] > 0
+            for nuclide, *_ in (*self._products, *self._isomeric)
+        )
+
     def nonelastic_cross_section(self, E):
         """Cross section [b] of all the reactions at the beam energies E [MeV]."""
         E = np.atleast_1d(np.asarray(E, dtype=float)) * 1e6

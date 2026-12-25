@@ -33,7 +33,8 @@ is funded by SHINE Technologies.
 - **Straggling** (optional, `straggling = true`): the spread of the beam's energy and direction
   as it slows down.
 - **Isotope production** (optional, `isotopes = true`): the rate at which the beam makes each
-  nuclide in the target, isomers such as ⁹⁹ᵐTc included, along the beam and in total. With
+  nuclide in the target, along the beam and in total. Isomers such as ⁹⁹ᵐTc are included where the
+  evaluation tells them from the ground state, with a warning where it does not. With
   `irradiation_time = "6 h"`, and `cooling_times = ["1 h", "7 d"]` for times after it, also the
   activity of the target, with the feeding of each nuclide by the decay of others.
 - **Solving for a setting:** give the beam energy wanted at the backstop, and the code finds
@@ -160,8 +161,8 @@ including:
   neutrons.
 - **Photons and light ions:** the photons, protons, deuterons, tritons, helions, and alphas
   created in thick targets are compared with MCNP 6.3's from the same data. They agree, except
-  that MCNP makes 10% more protons in 18 MeV p + ⁹Be than its own data give, and 9% more helions in
-  2.4 MeV p + ⁶Li, partly from its stopping power (see the
+  that MCNP makes 10% more protons in 18 MeV p + ⁹Be than its own data give, and 4% more helions in
+  2.4 MeV p + ⁶Li, from its lower stopping power (see the
   [data README](src/beamtarget/data/README.md#photons-and-light-ions)).
 - **Photons, against measurements:** with FENDL-3.2c, 4 MeV protons on thick lithium give 10-20%
   more photons than measured. For carbon, the evaluations give about 30% less of the 4.44 MeV line
