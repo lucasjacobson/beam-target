@@ -62,8 +62,6 @@ Checks:
 
 Features:
 
-- [ ] Make a source of the decay photons of an irradiated target. The activity of each nuclide is
-      calculated; its photon energies would come from the ENDF/B-VIII.1 decay library.
 - [ ] Accept measured or recommended cross sections, such as the IAEA's, in place of an evaluation.
 
 ## Release and upkeep
