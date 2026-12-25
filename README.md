@@ -131,7 +131,8 @@ MeV.
 
 ## Outputs
 
-Each case writes `source.h5` (the full source), `source.sdef` (an MCNP SDEF card),
+Each case writes `source.h5` (the full source), `source.sdef` (an MCNP SDEF card; with
+`mcnp_correlated = true` also a longer one that keeps how the angles and energies change along the beam),
 `summary.toml`, text profiles, plots, and `surface.html` to its own directory. `get_openmc_sources` turns
 `source.h5` into OpenMC sources that keep the full correlation between position, angle, and
 energy, which an SDEF card cannot; each case also gets a copy of it, `openmc_source.py`, for

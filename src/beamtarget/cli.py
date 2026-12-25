@@ -110,6 +110,9 @@ OPTIONAL_CASE_SETTINGS = {
     # left out
     "beam_energy_backstop": None,
     "beam_direction": "-z",  # Beam direction in MCNP and OpenMC, see SDEF_DIRECTIONS
+    # Whether to write source_correlated.sdef too, an SDEF card that keeps how the angles and
+    # energies change along the beam (see SdefCard._sdef_correlated)
+    "mcnp_correlated": False,
     # For a Gaussian beam (beam_sigma), RADIUS values: the radius of the circle its center is
     # wobbled around, and its own outer radius (all of the current within it)
     "beam_wobble_radius": None,
@@ -417,7 +420,7 @@ def load_input(path):
     (without name; values in the code's units, and the units of the results in units),
     "particles", None or, if the case gives a list of particles, {particle: the keyword
     arguments that replace those in source} ("source" is that of the first),
-    "beam_direction", the beam direction in MCNP and OpenMC, and
+    "beam_direction", the beam direction in MCNP and OpenMC, "mcnp_correlated", and
     "entry_position" and "backstop_position" (one of them None, or both for the default
     placement).
     """
@@ -554,7 +557,7 @@ def load_input(path):
                 f"{where}: stopping_power must be one of {', '.join(STOPPING_POWERS)}, "
                 f"got {s['stopping_power']!r}"
             )
-        for key in ("straggling", "isotopes"):
+        for key in ("straggling", "isotopes", "mcnp_correlated"):
             _check_type(where, key, s[key], bool)
         irradiation = None
         if s["irradiation_time"] is not None:
@@ -613,6 +616,7 @@ def load_input(path):
                 "units": units,
             },
             "beam_direction": s["beam_direction"],
+            "mcnp_correlated": s["mcnp_correlated"],
             **positions,
             "particles": by_particle if isinstance(s["particle"], list) else None,
         }
@@ -637,7 +641,7 @@ OPENMC_MODULE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "openmc
 
 # The files of a particle source, which a case that makes only isotopes does not have
 PARTICLE_FILES = (
-    "openmc_source.py", "source.sdef", "surface.html",
+    "openmc_source.py", "source.sdef", "source_correlated.sdef", "surface.html",
     "axial_profile.txt", "energy_spectrum.txt", "angular_distribution.txt",
 )  # fmt: skip
 
@@ -681,7 +685,7 @@ def run_case(name, settings, output_dir="output", input_file=None, name_width=0,
     """Calculate one case from load_input() and write its outputs to <output_dir>/<name>/.
 
     Writes source.h5, openmc_source.py (its OpenMC reader, see write_openmc_module),
-    source.sdef, summary.toml, the profiles, and (unless plots is False)
+    source.sdef (and source_correlated.sdef), summary.toml, the profiles, and (unless plots is False)
     plots/*.png and surface.html (see docs/outputs.md), and returns the BeamTarget. A case that
     makes only isotopes gets source.h5, summary.toml and the plot of the beam, and any files of a
     particle source left there by an earlier run are removed.
@@ -756,6 +760,11 @@ def _run_particle(name, settings, output_dir, input_file, name_width, plots):
     if emits:
         write_openmc_module(case_dir)
         source.write_mcnp_sdef(os.path.join(case_dir, "source.sdef"), direction, run_info, entry)
+        correlated = os.path.join(case_dir, "source_correlated.sdef")
+        if settings["mcnp_correlated"]:
+            source.write_mcnp_sdef(correlated, direction, run_info, entry, correlated=True)
+        elif os.path.exists(correlated):  # Of an earlier run
+            os.remove(correlated)
     else:
         _remove_outputs(case_dir)
     if plots:

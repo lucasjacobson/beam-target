@@ -11,6 +11,12 @@ from .units import MEV
 # Decimal places for the beam radii in the SDEF card [cm]
 SDEF_RADIUS_DECIMALS = 5
 
+# The highest number a distribution can have in MCNP
+MAX_DISTRIBUTION = 999
+# The transformation of a card with correlated=True: an identity, whose choice is the hidden index
+# that the position, direction, and energy all depend on
+INDEX_TRANSFORMATION = 999
+
 # MCNP source direction -> (AXS vector, VEC vector, reverse the position distributions).
 # For "-z" the extent runs along +z and the position-dependent distributions are written
 # in reverse order instead of using AXS = 0 0 -1, which ADVANTG does not handle correctly.
@@ -78,7 +84,12 @@ class SdefCard:
         return point - along, point
 
     def get_mcnp_sdef(
-        self, direction="-z", run_info=None, entry_position=None, backstop_position=None
+        self,
+        direction="-z",
+        run_info=None,
+        entry_position=None,
+        backstop_position=None,
+        correlated=False,
     ):
         """Return an MCNP SDEF source definition as a string.
 
@@ -94,6 +105,8 @@ class SdefCard:
             run_info: Optional extra entries for the summary's [run] section.
             entry_position: Point where the beam enters the first region, (x, y, z) [cm].
             backstop_position: Point where the beam reaches the backstop, instead.
+            correlated: Whether to keep how the angles and energies change along the beam (see
+                _sdef_correlated), in a longer card.
         """
         if self.yield_total == 0:
             raise ValueError(f"{self.name}: no {self.particle.plural} are produced, so no source")
@@ -130,7 +143,10 @@ class SdefCard:
         )
         if reverse_x:
             s += "c       This -z card runs along +z, so POS is the backstop end.\n"
-        if isotropic:
+        if correlated:
+            cards, notes = self._sdef_correlated(reverse_x, dashed_line)
+            s += notes
+        elif isotropic:
             s += "c     - Emission is isotropic, with one energy spectrum for all positions.\n"
         else:
             s += f"c     - {name.capitalize()} energy depends on emission angle but not on position"
@@ -142,6 +158,10 @@ class SdefCard:
             s += "c     - The angular distribution is also averaged over position along the\n"
             s += "c       beam, again because of MCNP: making direction depend on position\n"
             s += "c       (DIR = FEXT) is not accepted together with ERG = FDIR.\n"
+            s += (
+                "c     - mcnp_correlated = true in the input file writes a longer card that keeps\n"
+            )
+            s += "c       both, source_correlated.sdef.\n"
         s += "c\n"
         s += dashed_line
 
@@ -151,6 +171,8 @@ class SdefCard:
         s += f"        pos = {point(pos)}\n"
         s += f"        axs = {axs}\n"
         s += f"        vec = {vec}\n"
+        if correlated:
+            return s + cards
         s += "        ext = d1\n"
         if not isotropic:
             s += "        dir = d2\n"
@@ -197,16 +219,6 @@ class SdefCard:
         # a Gaussian beam the Gaussian cut off there (a density, interpolated linearly)
         gaussian = self.beam_profile == "gaussian"
 
-        def radial(sid, r):
-            # The edge radius to SDEF_RADIUS_DECIMALS decimal places, without trailing zeros
-            edge = f"{r:.{SDEF_RADIUS_DECIMALS}f}".rstrip("0").rstrip(".")
-            if not gaussian:
-                return f"  si{sid:<3d} 0 {edge}"
-            radii, density = gaussian_radial_table(self.beam_sigma, r, self.beam_wobble_radius or 0)
-            # The radii are evenly spaced from 0 to the edge: MCNP's "ni" fills them in
-            text = f"  si{sid:<3d} A 0 {len(radii) - 2}i {edge}"
-            return text + f"\n  sp{sid:<3d}" + _format_values(density / density.max(), ".5e", 6)
-
         s += "c\n"
         if gaussian:
             wobble = self.beam_wobble_radius or 0.0
@@ -223,7 +235,7 @@ class SdefCard:
             s += "  ds3 S" + _format_values(101 + np.arange(len(rmids)), "3d", 18) + "\n"
             s += "c\n"
             for i, (r, scraped) in enumerate(zip(rmids, smids)):
-                text = radial(101 + i, r)
+                text = self._sdef_radial(101 + i, r)
                 if scraped > 0:  # After the first line, which is short enough for the comment
                     first, _, rest = text.partition("\n")
                     text = f"{first}  $ ({scraped * 100:.2f}% scraped)" + (
@@ -231,7 +243,7 @@ class SdefCard:
                     )
                 s += text + "\n"
         else:
-            s += radial(3, self.radius_mids_out[0]) + "\n"
+            s += self._sdef_radial(3, self.radius_mids_out[0]) + "\n"
         s += "c\n"
         s += dashed_line
 
@@ -272,6 +284,165 @@ class SdefCard:
         s += dashed_line
 
         return s
+
+    def _sdef_radial(self, sid, r):
+        """Return distribution sid, of the radius: uniform in area out to the beam edge radius r
+        [cm], or for a Gaussian beam the Gaussian cut off there (a density, interpolated
+        linearly)."""
+        # The edge radius to SDEF_RADIUS_DECIMALS decimal places, without trailing zeros
+        edge = f"{r:.{SDEF_RADIUS_DECIMALS}f}".rstrip("0").rstrip(".")
+        if self.beam_profile != "gaussian":
+            return f"  si{sid:<3d} 0 {edge}"
+        radii, density = gaussian_radial_table(self.beam_sigma, r, self.beam_wobble_radius or 0)
+        # The radii are evenly spaced from 0 to the edge: MCNP's "ni" fills them in
+        text = f"  si{sid:<3d} A 0 {len(radii) - 2}i {edge}"
+        return text + f"\n  sp{sid:<3d}" + _format_values(density / density.max(), ".5e", 6)
+
+    def _energy_zones(self, bins, count):
+        """Group the output position bins (increasing indices) into at most count runs over
+        which the beam loses about the same energy, none across a region boundary unless there are
+        more regions than that. Returns the run of each bin."""
+        energy = self.mean_energy_grid[self.out_grid_inds]
+        energy = ((energy[:-1] + energy[1:]) / 2)[bins]
+        region = np.repeat(np.arange(len(self.position_bins)), self.position_bins)[bins]
+        parts = [np.flatnonzero(region == r) for r in np.unique(region)]
+        if len(parts) > count:
+            parts = [np.arange(len(bins))]
+        drops = [energy[part[0]] - energy[part[-1]] for part in parts]
+        share = np.ones(len(parts), dtype=int)  # Runs in each part
+        for _ in range(count - len(parts)):
+            loss = [drop / n if n < len(part) else -1 for drop, n, part in zip(drops, share, parts)]
+            if max(loss) <= 0:
+                break
+            share[np.argmax(loss)] += 1
+        runs = np.zeros(len(bins), dtype=int)
+        for k, (part, drop, n) in enumerate(zip(parts, drops, share)):
+            if n == len(part):
+                inside = np.arange(n)
+            elif drop > 0:
+                inside = np.minimum((energy[part[0]] - energy[part]) / drop * n, n - 1).astype(int)
+            else:
+                inside = np.zeros(len(part), dtype=int)
+            runs[part] = k * len(bins) + inside
+        return np.unique(runs, return_inverse=True)[1]
+
+    def _sdef_correlated(self, reverse_x, dashed_line):
+        """Return (cards, notes) for a source that keeps the correlation between position, angle,
+        and energy: the SDEF card from its TR entry on, its distributions, and comment lines.
+
+        An SDEF distribution can depend on only one other variable, so here they all depend on the
+        same one, which numbers the (position bin, angle bin) pairs: TR, the choice of a coordinate
+        transformation, always of the same identity. Each pair has its own probability, so the
+        angular distribution is exact in every position bin. MCNP allows MAX_DISTRIBUTION distributions, too
+        few for an energy spectrum of each pair, so position bins share theirs in zones (see
+        _energy_zones), as many as fit.
+        """
+        joint = sum(np.sum(self.neutrons[rxn], 2) for rxn in self.reactions)
+        bins = np.flatnonzero(np.any(joint > 0, 1))
+        angles = np.flatnonzero(np.any(joint > 0, 0))[::-1]  # From 180 degrees
+        isotropic = self.num_angle_bins_out == 1
+        edges = np.round(self.radius_mids_out[bins], SDEF_RADIUS_DECIMALS)
+        radii, radius_of = np.unique(edges, return_inverse=True)
+        fixed = 5 + len(bins) + (0 if isotropic else len(angles))
+        fixed += len(radii) if len(radii) > 1 else 0
+        count = min((MAX_DISTRIBUTION - fixed) // len(angles), len(bins))
+        if count < 1:
+            raise ValueError(
+                f"{self.name}: a correlated SDEF card needs more than MCNP's {MAX_DISTRIBUTION} "
+                "distributions: use fewer position_bins or a larger angle_bin_width"
+            )
+        zones = self._energy_zones(bins, count)
+        zone_count = zones.max() + 1
+
+        # The numbers of the distributions: 1 to 5, then each kind in turn
+        ext0 = 6
+        dir0 = ext0 + len(bins)
+        rad0 = dir0 + (0 if isotropic else len(angles))
+        erg0 = rad0 + (len(radii) if len(radii) > 1 else 0)
+        k, a = np.nonzero(joint[np.ix_(bins, angles)] > 0)
+        weight = joint[bins[k], angles[a]]
+        name = self.particle.name
+        spectra = {  # Of each zone: {rxn: (angle, energy)}
+            z: {rxn: np.sum(self.neutrons[rxn][bins[zones == z]], 0) for rxn in self.reactions}
+            for z in range(zone_count)
+        }
+
+        s = "        tr = d1\n        ext = ftr = d2\n"
+        if not isotropic:
+            s += "        dir = ftr = d3\n"
+        s += "        rad = ftr = d4\n" if len(radii) > 1 else "        rad = d4\n"
+        s += "        erg = ftr = d5\n"
+        s += f"c\n  tr{INDEX_TRANSFORMATION} 0 0 0\nc\n" + dashed_line
+
+        def dependent(number, label, sids):
+            return f"  sc{number}   {label}\n  ds{number} S" + _format_values(sids, "3d", 18) + "\n"
+
+        s += "c\n"
+        s += "  sc1   Index of the position bin and angle bin (the same identity transformation)\n"
+        s += f"  si1  L {INDEX_TRANSFORMATION}"
+        s += f" {len(k) - 1}r\n" if len(k) > 1 else "\n"
+        s += "  sp1  " + _format_values(weight, ".5e", 6) + "\n"
+        s += "c\n" + dependent(2, "Extent: the position bin", ext0 + k)
+        if not isotropic:
+            s += "c\n" + dependent(3, "Direction: the angle bin", dir0 + a)
+        if len(radii) > 1:
+            s += "c\n" + dependent(
+                4, "Radius: the beam radius in the position bin", rad0 + radius_of[k]
+            )
+        else:
+            s += "c\n  sc4   Radial distribution\n" + self._sdef_radial(4, radii[0]) + "\n"
+        s += "c\n" + dependent(
+            5, "Energy: the zone and angle bin", erg0 + zones[k] * len(angles) + a
+        )
+        s += "c\n" + dashed_line
+
+        s += "c\nc     Position bins\nc\n"
+        length = self.x_grid_out[-1]
+        for i, b in enumerate(bins):
+            lo, hi = self.x_grid_out[b], self.x_grid_out[b + 1]
+            if reverse_x:
+                lo, hi = length - hi, length - lo
+            s += f"  si{ext0 + i:<3d} {_clean_float_text(lo)} {_clean_float_text(hi)}\n"
+            s += f"  sp{ext0 + i:<3d} 0 1\n"
+        if not isotropic:
+            s += "c\nc     Angle bins\nc\n"
+            for i, j in enumerate(angles):
+                cosines = self.cosine_grid_out[[j + 1, j]]
+                s += f"  si{dir0 + i:<3d}" + _format_values(cosines, _cosine_text, 3) + "\n"
+                s += f"  sp{dir0 + i:<3d} 0 1\n"
+        if len(radii) > 1:
+            s += "c\nc     Beam radii\nc\n"
+            for i, r in enumerate(radii):
+                s += self._sdef_radial(rad0 + i, r) + "\n"
+        s += "c\n" + dashed_line
+        s += "c\nc     Energy distributions of each zone along the beam and angle bin\nc\n"
+        for z in range(zone_count):
+            inside = bins[zones == z]
+            lo, hi = self.x_grid_out[inside[0]], self.x_grid_out[inside[-1] + 1]
+            for i, j in enumerate(angles):
+                sid = erg0 + z * len(angles) + i
+                own = {rxn: spectrum[j] for rxn, spectrum in spectra[z].items()}
+                if not any(np.any(spectrum > 0) for spectrum in own.values()):
+                    continue  # Nothing refers to it
+                si, sp = self._sdef_energy_bins(own, trim=True)
+                s += (
+                    f"  sc{sid:<3d} {lo:.6g} - {hi:.6g} cm from the entry, "
+                    f"{self.angle_grid_out[j]:.12g} - {self.angle_grid_out[j + 1]:.12g} degrees\n"
+                    f"  si{sid:<3d}{si}\n"
+                    f"  sp{sid:<3d}" + _format_values(sp, ".5e", 6) + "\n"
+                )
+        s += "c\n" + dashed_line
+
+        notes = (
+            f"c     - Position, angle, and {name} energy are correlated: they all depend on one\n"
+            "c       hidden index, the number of a position bin and angle bin, for which this card\n"
+            f"c       uses TR. Every value is the same identity transformation, tr{INDEX_TRANSFORMATION}, so\n"
+            "c       it moves nothing (to move the source, edit that card).\n"
+            f"c     - The energy spectra are those of {zone_count} zone(s) along the beam, for "
+            f"{len(bins)} position\n"
+            f"c       bin(s) with {name}s: MCNP has {MAX_DISTRIBUTION} distributions at most.\n"
+        )
+        return s, notes
 
     def _sdef_header(self, dashed_line, run_info):
         """Return the comment block at the top of the SDEF card: the case summary (see
@@ -328,7 +499,13 @@ class SdefCard:
         return si, sp
 
     def write_mcnp_sdef(
-        self, path, direction="-z", run_info=None, entry_position=None, backstop_position=None
+        self,
+        path,
+        direction="-z",
+        run_info=None,
+        entry_position=None,
+        backstop_position=None,
+        correlated=False,
     ):
         """Write the MCNP SDEF card (see get_mcnp_sdef) to a text file at path.
 
@@ -336,4 +513,8 @@ class SdefCard:
         """
         _make_parent_dir(path)
         with open(path, "w", encoding="ascii", newline="\n") as w:
-            w.write(self.get_mcnp_sdef(direction, run_info, entry_position, backstop_position))
+            w.write(
+                self.get_mcnp_sdef(
+                    direction, run_info, entry_position, backstop_position, correlated
+                )
+            )

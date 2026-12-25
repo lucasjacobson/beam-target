@@ -524,6 +524,43 @@ def test_sdef_invalid_direction(mixed_source):
         mixed_source.get_mcnp_sdef("z")
 
 
+def test_correlated_sdef(mixed_source, monkeypatch):
+    """The correlated card: every distribution it refers to is defined once, within MCNP's limit,
+    and the pairs of a position and an angle bin have their own probabilities."""
+    s = mixed_source
+    text = s.get_mcnp_sdef(correlated=True)
+    assert max(len(line) for line in text.splitlines()) <= 128 and text.isascii()
+    defined = [int(n) for n in re.findall(r"^  (?:si|ds)(\d+)", text, re.M)]
+    assert len(defined) == len(set(defined)) and max(defined) <= 999
+    used = set()
+    for number in (2, 3, 4, 5):
+        entries = _sdef_entries(text, f"ds{number}")
+        assert entries[0] == "S"
+        used |= {int(n) for n in entries[1:]}
+    assert used | {1, 2, 3, 4, 5} == set(defined)
+    joint = sum(s.neutrons[rxn].sum(2) for rxn in s.reactions)
+    weights = [float(x) for x in _sdef_entries(text, "sp1")]
+    assert weights == pytest.approx(joint[:, ::-1][joint[:, ::-1] > 0], rel=1e-4)
+    monkeypatch.setattr("beamtarget.sdef.MAX_DISTRIBUTION", 40)
+    with pytest.raises(ValueError, match="needs more than MCNP's 40 distributions"):
+        s.get_mcnp_sdef(correlated=True)
+
+
+def test_energy_zones():
+    """Zones do not cross a region boundary, unless there are more regions than zones."""
+    s = make_source(
+        length=[10.0, 20.0, 30.0], pressure=[5.0] * 3, temperature=[25.0] * 3,
+        divergence=[0.0] * 3, position_bins=[4, 4, 4], position_substeps=[2] * 3,
+    )  # fmt: skip
+    bins = np.arange(12)
+    assert s._energy_zones(bins, 3).tolist() == [0] * 4 + [1] * 4 + [2] * 4
+    assert s._energy_zones(bins, 12).tolist() == bins.tolist()
+    zones = s._energy_zones(bins, 7)
+    assert zones[-1] == 6 and set(np.diff(zones)) == {0, 1}
+    assert zones[4] > zones[3] and zones[8] > zones[7]
+    assert set(s._energy_zones(bins, 2)) == {0, 1}
+
+
 def test_isotropic_source_sdef():
     """angle_bin_width = 180 gives an isotropic source: no direction distribution."""
     text = make_source(angle_bin_width=180.0).get_mcnp_sdef()

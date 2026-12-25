@@ -8,6 +8,7 @@ default; set it with `-o`):
 | `source.h5` | The full source: neutrons on the (position, angle, energy) mesh for each reaction, the beam along its path, the inputs, the results, and the materials | `h5py`; `get_openmc_sources` for OpenMC |
 | `openmc_source.py` | A copy of the OpenMC reader, `get_openmc_sources`, from the same code version as `source.h5`; it needs only numpy, h5py, and openmc | Python, with OpenMC |
 | `source.sdef` | An MCNP SDEF source definition, headed by the case summary and notes on using it | MCNP |
+| `source_correlated.sdef` | With `mcnp_correlated = true` only: one that keeps how the angles and energies change along the beam | MCNP |
 | `summary.toml` | The key inputs and results | `tomllib` |
 | `axial_profile.txt`, `energy_spectrum.txt`, `angular_distribution.txt` | The source integrated down to one variable | `numpy.loadtxt` |
 | `plots/*.png` | Plots of the beam and the source | an image viewer |
@@ -117,10 +118,30 @@ the backstop:
 - **Placement.** The `beam_direction` and the `entry_position` or `backstop_position` settings
   place the source (see `examples/generic.toml`). For `-z` the card runs along +z with `POS`
   at the backstop end; for every other direction `POS` is where the beam enters.
-- **What MCNP cannot hold.** An SDEF distribution can depend on only one other variable, so
+- **What this card cannot hold.** An SDEF distribution can depend on only one other variable, so
   the neutron energy depends on emission angle but not on position along the beam, and the
   angular distribution is averaged over position. The OpenMC source and `source.h5` keep the
-  full correlation between position, angle, and energy.
+  full correlation between position, angle, and energy, and `source_correlated.sdef` most of it.
+
+### `source_correlated.sdef`
+
+With `mcnp_correlated = true`, a second card gets around that limit: the position, direction,
+radius, and energy all depend on one hidden index, the number of a (position bin, angle bin)
+pair. The index has to be a variable of the card, and `TR`, the choice of a coordinate transformation, is
+used because it changes nothing here: every value is the same identity, `tr999`.
+
+- **Exact:** the emission angles and the beam radius in every position bin.
+- **In zones:** the energy spectra. MCNP has at most 999 distributions, too few for one for each
+  pair, so neighboring position bins share theirs, in as many zones as fit, over each of which
+  the beam loses about the same energy. With 3° angle bins that is about 11 zones for 140
+  position bins (a note in the card says how many); wider angle bins give more.
+- **What it gains:** the mean neutron energy at each position and angle, averaged over the source, is off
+  by 1.3 MeV in the standard card and 0.1 MeV in this one for 18 MeV protons stopping in beryllium
+  (`p_Be_thick`), and by 128 and 16 keV for the D/T gas case `DT50`.
+- **Checks:** MCNP itself samples it in the tests, for every case the standard card is tested with.
+- **Its numbers** can clash with those of the input it is copied into: it uses transformation 999 and
+  most distribution numbers. It has not been tried with ADVANTG; use `source.sdef` there.
+- **To move the source,** edit `tr999`, or run the case with another placement.
 
 ## OpenMC
 

@@ -8,7 +8,7 @@ import h5py
 import pytest
 from conftest import EXAMPLE_INPUT
 
-from beamtarget import BeamTarget, InputError, load_input, main
+from beamtarget import BeamTarget, InputError, load_input, main, run_case
 from beamtarget.units import KEV, MILLIAMPERE, MILLIRADIAN, TORR
 
 # Settings for a small, fast case; the tests below add cases and tables to these. [defaults]
@@ -452,6 +452,23 @@ def test_invalid_input_rejected(tmp_path, extra, message):
 # --- Command line ----------------------------------------------------------------------------
 
 TWO_CASES = BASE + '\n[cases.mix]\n\n[cases.pureD]\nregions = [{ use = "gas", material = "D2" }]\n'
+
+
+def test_correlated_card_is_optional(tmp_path):
+    """mcnp_correlated writes a second SDEF card, removed by a run without it."""
+    card = tmp_path / "out" / "mix" / "source_correlated.sdef"
+    for setting, expected in (("true", True), ("false", False)):
+        text = TWO_CASES.replace("[cases.mix]", f"[cases.mix]\nmcnp_correlated = {setting}")
+        assert text != TWO_CASES
+        settings = load_input(write_input(tmp_path, text))["mix"]
+        run_case("mix", settings, tmp_path / "out", plots=False)
+        assert card.exists() == expected
+    with pytest.raises(InputError, match="mcnp_correlated must be bool"):
+        load_input(
+            write_input(
+                tmp_path, TWO_CASES.replace("[cases.mix]", "[cases.mix]\nmcnp_correlated = 1")
+            )
+        )
 
 
 def test_main_runs_cases(tmp_path):

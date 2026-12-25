@@ -3,12 +3,13 @@ against the calculated source, for every beam direction and the different forms 
 takes.
 
 MCNP writes every source particle to a binary PTRAC file (full precision), read with
-mcnptools. The SDEF card cannot hold the full correlations (see the notes in the card): the
+mcnptools. The standard SDEF card cannot hold the full correlations (see the notes in the card): the
 direction does not depend on position, and the energy depends only on the direction. So
 the particles are checked against what the card represents: the axial profile, the beam
 radius in each position bin, the angular distribution, the energy spectrum in each angle
 bin, and (confirming the approximations) position and angle independent and the energy
-not depending on position.
+not depending on position. The card with correlated=True does hold them, and is checked against the
+full source.
 
 Skipped unless MCNP (the mcnp6 executable on the PATH, or MCNP_EXE) and mcnptools are
 available.
@@ -193,17 +194,16 @@ def run_mcnp(directory, sdef, par="n", n=NUM_SAMPLES):
     return r, u, E
 
 
-@pytest.fixture(scope="module", params=list(CASES))
-def sampled(request, tmp_path_factory):
+def sample_case(name, directory, correlated=False):
     """The source of one case and the particles MCNP sampled from its SDEF card, in beam
     coordinates (see the OpenMC sampling tests)."""
-    overrides, direction, placement, point = CASES[request.param]
+    overrides, direction, placement, point = CASES[name]
     s = make_source(**overrides)
-    sdef = s.get_mcnp_sdef(direction, **{placement: list(point)})
+    sdef = s.get_mcnp_sdef(direction, **{placement: list(point)}, correlated=correlated)
     entry, _ = s.sdef_positions(direction, **{placement: list(point)})
     if placement == "entry_position":
         assert np.allclose(entry, point)
-    r, u, E = run_mcnp(tmp_path_factory.mktemp(request.param), sdef, s.particle.mcnp)
+    r, u, E = run_mcnp(directory, sdef, s.particle.mcnp)
 
     axis = np.array(AXES[direction], dtype=float)
     d = r - entry
@@ -214,7 +214,7 @@ def sampled(request, tmp_path_factory):
     u_across = u - mu[:, None] * axis
     angle = np.degrees(np.arccos(np.clip(mu, -1, 1)))
     return {
-        "name": request.param,
+        "name": name,
         "source": s,
         "along": along,
         "rho": rho,
@@ -225,6 +225,16 @@ def sampled(request, tmp_path_factory):
         "across_unit": across / np.maximum(rho, 1e-300)[:, None],
         "u_across_unit": u_across / np.linalg.norm(u_across, axis=1)[:, None],
     }
+
+
+@pytest.fixture(scope="module", params=list(CASES))
+def sampled(request, tmp_path_factory):
+    return sample_case(request.param, tmp_path_factory.mktemp(request.param))
+
+
+@pytest.fixture(scope="module", params=list(CASES))
+def correlated(request, tmp_path_factory):
+    return sample_case(request.param, tmp_path_factory.mktemp(request.param), correlated=True)
 
 
 def radial_fraction(s, rho, R):
@@ -327,3 +337,54 @@ def test_energy_does_not_depend_on_position(sampled):
         if len(energies) == 0:  # No neutrons there (the axial check covers that)
             continue
         assert_mean_matches(energies, mean, variance, f"{sampled['name']}: energy, bin {k}")
+
+
+def check_correlated(sampled, zones):
+    """The particles of a card with correlated=True: positions, radii, and directions as in the
+    standard card, the angles in every position bin, and the energies in every angle bin and zone
+    (zones: the zone of each position bin)."""
+    s, name = sampled["source"], sampled["name"]
+    test_positions_along_the_beam(sampled)
+    test_radius_and_azimuth(sampled)
+    test_energy_in_each_angle_bin(sampled)
+    joint = np.zeros((s.position_bins_total, s.num_angle_bins_out))
+    np.add.at(joint, (sampled["i"], sampled["j"]), 1)
+    assert_counts_match(joint, _total(s, 2), f"{name}: position x angle")
+    grid, _ = s.neutrons_by_angle_and_energy()
+    zone = np.asarray(zones)[sampled["i"]]
+    for z in np.unique(zones):
+        for j in range(s.num_angle_bins_out):
+            expected = np.zeros(len(grid) - 1)
+            for rxn in s.reactions:
+                spectrum = s.neutrons[rxn][np.asarray(zones) == z, j].sum(0)
+                first = round((s.neutron_energy_grid[rxn][0] - grid[0]) / s.energy_bin_width)
+                expected[first : first + len(spectrum)] += spectrum
+            energies = sampled["E"][(zone == z) & (sampled["j"] == j)]
+            if np.any(expected) and len(energies):
+                counts, _ = np.histogram(energies, grid / MEV)
+                assert counts.sum() == len(energies)
+                assert_counts_match(counts, expected, f"{name}: energy, zone {z}, angle {j}")
+
+
+def test_correlated_card(correlated):
+    """Each position bin has its own spectra (there are enough distributions for these cases)."""
+    check_correlated(correlated, np.arange(correlated["source"].position_bins_total))
+
+
+def test_correlated_card_with_zones(tmp_path, monkeypatch):
+    """With too few distributions for a spectrum in each position bin, those of a zone share
+    theirs; the angles stay exact in every bin."""
+    monkeypatch.setattr("beamtarget.sdef.MAX_DISTRIBUTION", 5 + 10 + 18 + 10 + 3 * 18)
+    sampled = sample_case("DT50_-z", tmp_path, correlated=True)
+    s = sampled["source"]
+    assert (s.position_bins_total, s.num_angle_bins_out) == (10, 18)
+    zones = s._energy_zones(np.arange(10), 3)
+    assert zones.max() == 2 and np.all(np.diff(zones) >= 0)
+    check_correlated(sampled, zones)
+
+
+def test_standard_card_fails_the_correlated_checks(tmp_path):
+    """The checks tell the two cards apart."""
+    sampled = sample_case("DT50_-z", tmp_path)
+    with pytest.raises(AssertionError, match="energy, zone"):
+        check_correlated(sampled, np.arange(sampled["source"].position_bins_total))
