@@ -23,7 +23,7 @@ from .config import DROSG, ConfigError, load_config, resolve_nuclear_data
 from .material import PHASES, POSITION_SUBSTEPS, Material, Region
 from .nuclear import BEAM_NAMES, BEAMS, PARTICLES, beam_key
 from .parallel import set_parallel
-from .sdef import SDEF_DIRECTIONS
+from .sdef import SDEF_DIRECTIONS, TooManyDistributions
 from .slowing import STOPPING_POWERS
 from .source import BeamTarget
 from .units import DEFAULT_UNITS, from_internal, parse, to_internal, units_of
@@ -111,8 +111,8 @@ OPTIONAL_CASE_SETTINGS = {
     "beam_energy_backstop": None,
     "beam_direction": "-z",  # Beam direction in MCNP and OpenMC, see SDEF_DIRECTIONS
     # Whether to write source_correlated.sdef too, an SDEF card that keeps how the angles and
-    # energies change along the beam (see SdefCard._sdef_correlated)
-    "mcnp_correlated": False,
+    # energies change along the beam, by using the source time (see SdefCard._sdef_correlated)
+    "mcnp_correlated": True,
     # For a Gaussian beam (beam_sigma), RADIUS values: the radius of the circle its center is
     # wobbled around, and its own outer radius (all of the current within it)
     "beam_wobble_radius": None,
@@ -761,10 +761,13 @@ def _run_particle(name, settings, output_dir, input_file, name_width, plots):
         write_openmc_module(case_dir)
         source.write_mcnp_sdef(os.path.join(case_dir, "source.sdef"), direction, run_info, entry)
         correlated = os.path.join(case_dir, "source_correlated.sdef")
-        if settings["mcnp_correlated"]:
-            source.write_mcnp_sdef(correlated, direction, run_info, entry, correlated=True)
-        elif os.path.exists(correlated):  # Of an earlier run
+        if os.path.exists(correlated):  # Of an earlier run
             os.remove(correlated)
+        if settings["mcnp_correlated"]:
+            try:
+                source.write_mcnp_sdef(correlated, direction, run_info, entry, correlated=True)
+            except TooManyDistributions as e:  # The other outputs are still good
+                logger.warning(f"{e}. source_correlated.sdef is not written")
     else:
         _remove_outputs(case_dir)
     if plots:

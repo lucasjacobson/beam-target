@@ -530,6 +530,9 @@ def test_correlated_sdef(mixed_source, monkeypatch):
     s = mixed_source
     text = s.get_mcnp_sdef(correlated=True)
     assert max(len(line) for line in text.splitlines()) <= 128 and text.isascii()
+    assert not re.search(r"\btr\b|ftr|^ *tr\d", text, re.M)  # ADVANTG refuses transformations
+    for card in (text, s.get_mcnp_sdef()):  # MCNP5, which ADVANTG runs, stops at longer lines
+        assert all(len(x) <= 80 for x in card.splitlines() if not x.startswith("c"))
     defined = [int(n) for n in re.findall(r"^  (?:si|ds)(\d+)", text, re.M)]
     assert len(defined) == len(set(defined)) and max(defined) <= 999
     used = set()

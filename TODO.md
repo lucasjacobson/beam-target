@@ -21,8 +21,6 @@ What the code leaves out on purpose is described under
       so this needs a compiled source or a particle file.
 - [ ] Find a source of fission neutrons for the beams and actinides whose evaluations leave them out,
       such as deuterons on uranium. The code only warns now.
-- [ ] Try the correlated MCNP card (`mcnp_correlated`) with ADVANTG, and decide whether to write it for
-      every case.
 
 ## Photons and light ions
 

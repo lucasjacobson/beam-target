@@ -8,7 +8,7 @@ default; set it with `-o`):
 | `source.h5` | The full source: neutrons on the (position, angle, energy) mesh for each reaction, the beam along its path, the inputs, the results, and the materials | `h5py`; `get_openmc_sources` for OpenMC |
 | `openmc_source.py` | A copy of the OpenMC reader, `get_openmc_sources`, from the same code version as `source.h5`; it needs only numpy, h5py, and openmc | Python, with OpenMC |
 | `source.sdef` | An MCNP SDEF source definition, headed by the case summary and notes on using it | MCNP |
-| `source_correlated.sdef` | With `mcnp_correlated = true` only: one that keeps how the angles and energies change along the beam | MCNP |
+| `source_correlated.sdef` | A longer one that keeps how the angles and energies change along the beam (not written with `mcnp_correlated = false`) | MCNP |
 | `summary.toml` | The key inputs and results | `tomllib` |
 | `axial_profile.txt`, `energy_spectrum.txt`, `angular_distribution.txt` | The source integrated down to one variable | `numpy.loadtxt` |
 | `plots/*.png` | Plots of the beam and the source | an image viewer |
@@ -125,10 +125,12 @@ the backstop:
 
 ### `source_correlated.sdef`
 
-With `mcnp_correlated = true`, a second card gets around that limit: the position, direction,
+A second card, written by default, gets around that limit: the position, direction,
 radius, and energy all depend on one hidden index, the number of a (position bin, angle bin)
-pair. The index has to be a variable of the card, and `TR`, the choice of a coordinate transformation, is
-used because it changes nothing here: every value is the same identity, `tr999`.
+pair. The index has to be a variable of the card, and the source time, `TME`, is used because it
+changes nothing here: every value is 0. To leave this card out, set `mcnp_correlated = false` in the
+case or in `[defaults]`; `source.sdef` never uses `TME`. A case that needs more than MCNP's 999
+distributions gets a warning instead of this card.
 
 - **Exact:** the emission angles and the beam radius in every position bin.
 - **In zones:** the energy spectra. MCNP has at most 999 distributions, too few for one for each
@@ -139,9 +141,15 @@ used because it changes nothing here: every value is the same identity, `tr999`.
   by 1.3 MeV in the standard card and 0.1 MeV in this one for 18 MeV protons stopping in beryllium
   (`p_Be_thick`), and by 128 and 16 keV for the D/T gas case `DT50`.
 - **Checks:** MCNP itself samples it in the tests, for every case the standard card is tested with.
-- **Its numbers** can clash with those of the input it is copied into: it uses transformation 999 and
-  most distribution numbers. It has not been tried with ADVANTG; use `source.sdef` there.
-- **To move the source,** edit `tr999`, or run the case with another placement.
+- **ADVANTG** 3.2 accepts it, for CADIS and FW-CADIS, and biases the index and the energy spectra.
+  It samples the source up to 10⁸ times to find those probabilities; `mcnp_max_sb_samples` sets a
+  lower limit (10⁷ took under 20 s). Behind 60 cm of water, the biased and unbiased fluxes above
+  0.1 MeV agree within 2%, about their statistical uncertainty.
+- **Its numbers** can clash with those of the input it is copied into: it uses most distribution
+  numbers.
+- **A source that is spread in time** cannot use this card, whose `TME` is taken: use `source.sdef`.
+- **To move the source,** run the case with another placement, or add `tr = n` to the card and a
+  `TRn` card, which ADVANTG does not accept.
 
 ## OpenMC
 

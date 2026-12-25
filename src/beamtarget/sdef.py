@@ -13,9 +13,11 @@ SDEF_RADIUS_DECIMALS = 5
 
 # The highest number a distribution can have in MCNP
 MAX_DISTRIBUTION = 999
-# The transformation of a card with correlated=True: an identity, whose choice is the hidden index
-# that the position, direction, and energy all depend on
-INDEX_TRANSFORMATION = 999
+
+
+class TooManyDistributions(ValueError):
+    """A correlated SDEF card would need more than MAX_DISTRIBUTION distributions."""
+
 
 # MCNP source direction -> (AXS vector, VEC vector, reverse the position distributions).
 # For "-z" the extent runs along +z and the position-dependent distributions are written
@@ -158,10 +160,8 @@ class SdefCard:
             s += "c     - The angular distribution is also averaged over position along the\n"
             s += "c       beam, again because of MCNP: making direction depend on position\n"
             s += "c       (DIR = FEXT) is not accepted together with ERG = FDIR.\n"
-            s += (
-                "c     - mcnp_correlated = true in the input file writes a longer card that keeps\n"
-            )
-            s += "c       both, source_correlated.sdef.\n"
+            s += "c     - source_correlated.sdef, a longer card written unless the input file has\n"
+            s += "c       mcnp_correlated = false, keeps both.\n"
         s += "c\n"
         s += dashed_line
 
@@ -328,14 +328,14 @@ class SdefCard:
 
     def _sdef_correlated(self, reverse_x, dashed_line):
         """Return (cards, notes) for a source that keeps the correlation between position, angle,
-        and energy: the SDEF card from its TR entry on, its distributions, and comment lines.
+        and energy: the SDEF card from its TME entry on, its distributions, and comment lines.
 
         An SDEF distribution can depend on only one other variable, so here they all depend on the
-        same one, which numbers the (position bin, angle bin) pairs: TR, the choice of a coordinate
-        transformation, always of the same identity. Each pair has its own probability, so the
-        angular distribution is exact in every position bin. MCNP allows MAX_DISTRIBUTION distributions, too
-        few for an energy spectrum of each pair, so position bins share theirs in zones (see
-        _energy_zones), as many as fit.
+        same one, which numbers the (position bin, angle bin) pairs: TME, the source time,
+        always zero. (TR would do in MCNP, but ADVANTG refuses sources with transformations.) Each
+        pair has its own probability, so the angular distribution is exact in every position bin.
+        MCNP allows MAX_DISTRIBUTION distributions, too few for an energy spectrum of each pair, so
+        position bins share theirs in zones (see _energy_zones), as many as fit.
         """
         joint = sum(np.sum(self.neutrons[rxn], 2) for rxn in self.reactions)
         bins = np.flatnonzero(np.any(joint > 0, 1))
@@ -347,7 +347,7 @@ class SdefCard:
         fixed += len(radii) if len(radii) > 1 else 0
         count = min((MAX_DISTRIBUTION - fixed) // len(angles), len(bins))
         if count < 1:
-            raise ValueError(
+            raise TooManyDistributions(
                 f"{self.name}: a correlated SDEF card needs more than MCNP's {MAX_DISTRIBUTION} "
                 "distributions: use fewer position_bins or a larger angle_bin_width"
             )
@@ -367,19 +367,19 @@ class SdefCard:
             for z in range(zone_count)
         }
 
-        s = "        tr = d1\n        ext = ftr = d2\n"
+        s = "        tme = d1\n        ext = ftme = d2\n"
         if not isotropic:
-            s += "        dir = ftr = d3\n"
-        s += "        rad = ftr = d4\n" if len(radii) > 1 else "        rad = d4\n"
-        s += "        erg = ftr = d5\n"
-        s += f"c\n  tr{INDEX_TRANSFORMATION} 0 0 0\nc\n" + dashed_line
+            s += "        dir = ftme = d3\n"
+        s += "        rad = ftme = d4\n" if len(radii) > 1 else "        rad = d4\n"
+        s += "        erg = ftme = d5\n"
+        s += "c\n" + dashed_line
 
         def dependent(number, label, sids):
             return f"  sc{number}   {label}\n  ds{number} S" + _format_values(sids, "3d", 18) + "\n"
 
         s += "c\n"
-        s += "  sc1   Index of the position bin and angle bin (the same identity transformation)\n"
-        s += f"  si1  L {INDEX_TRANSFORMATION}"
+        s += "  sc1   Index of the position bin and angle bin (always time zero)\n"
+        s += "  si1  L 0"
         s += f" {len(k) - 1}r\n" if len(k) > 1 else "\n"
         s += "  sp1  " + _format_values(weight, ".5e", 6) + "\n"
         s += "c\n" + dependent(2, "Extent: the position bin", ext0 + k)
@@ -434,13 +434,13 @@ class SdefCard:
         s += "c\n" + dashed_line
 
         notes = (
-            f"c     - Position, angle, and {name} energy are correlated: they all depend on one\n"
-            "c       hidden index, the number of a position bin and angle bin, for which this card\n"
-            f"c       uses TR. Every value is the same identity transformation, tr{INDEX_TRANSFORMATION}, so\n"
-            "c       it moves nothing (to move the source, edit that card).\n"
-            f"c     - The energy spectra are those of {zone_count} zone(s) along the beam, for "
-            f"{len(bins)} position\n"
-            f"c       bin(s) with {name}s: MCNP has {MAX_DISTRIBUTION} distributions at most.\n"
+            f"c     - Position, angle, and {name} energy are correlated: they all\n"
+            "c       depend on one hidden index, the number of a position bin and angle\n"
+            "c       bin. The card uses the source time, TME, for it: every value is 0, so\n"
+            "c       all particles start at time 0.\n"
+            f"c     - The energy spectra are those of {zone_count} zone(s) along the beam, for\n"
+            f"c       {len(bins)} position bin(s) with {name}s: MCNP has {MAX_DISTRIBUTION}"
+            " distributions at most.\n"
         )
         return s, notes
 
@@ -511,10 +511,9 @@ class SdefCard:
 
         The file is ASCII with Unix (LF) line endings on every platform.
         """
+        text = self.get_mcnp_sdef(
+            direction, run_info, entry_position, backstop_position, correlated
+        )
         _make_parent_dir(path)
         with open(path, "w", encoding="ascii", newline="\n") as w:
-            w.write(
-                self.get_mcnp_sdef(
-                    direction, run_info, entry_position, backstop_position, correlated
-                )
-            )
+            w.write(text)

@@ -454,15 +454,23 @@ def test_invalid_input_rejected(tmp_path, extra, message):
 TWO_CASES = BASE + '\n[cases.mix]\n\n[cases.pureD]\nregions = [{ use = "gas", material = "D2" }]\n'
 
 
-def test_correlated_card_is_optional(tmp_path):
-    """mcnp_correlated writes a second SDEF card, removed by a run without it."""
+def test_correlated_card_is_optional(tmp_path, monkeypatch, caplog):
+    """A second SDEF card is written by default; mcnp_correlated = false leaves it out and removes
+    that of an earlier run, and so does a case that needs too many distributions, with a warning."""
     card = tmp_path / "out" / "mix" / "source_correlated.sdef"
-    for setting, expected in (("true", True), ("false", False)):
-        text = TWO_CASES.replace("[cases.mix]", f"[cases.mix]\nmcnp_correlated = {setting}")
+    for line, limit, expected in (
+        ("", 999, True),
+        ("mcnp_correlated = false", 999, False),
+        ("mcnp_correlated = true", 999, True),
+        ("", 20, False),
+    ):
+        monkeypatch.setattr("beamtarget.sdef.MAX_DISTRIBUTION", limit)
+        text = TWO_CASES.replace("[cases.mix]", f"[cases.mix]\n{line}")
         assert text != TWO_CASES
         settings = load_input(write_input(tmp_path, text))["mix"]
         run_case("mix", settings, tmp_path / "out", plots=False)
-        assert card.exists() == expected
+        assert card.exists() == expected and (card.parent / "source.sdef").is_file()
+        assert ("source_correlated.sdef is not written" in caplog.text) == (limit == 20)
     with pytest.raises(InputError, match="mcnp_correlated must be bool"):
         load_input(
             write_input(

@@ -632,7 +632,7 @@ def test_several_particles_match_cases_of_their_own(tmp_path):
         f"{particle}/{file}"
         for particle in ("neutron", "photon")
         for file in (
-            "source.h5", "source.sdef", "summary.toml", "openmc_source.py",
+            "source.h5", "source.sdef", "source_correlated.sdef", "summary.toml", "openmc_source.py",
             "axial_profile.txt", "energy_spectrum.txt", "angular_distribution.txt",
         )
     }  # fmt: skip
