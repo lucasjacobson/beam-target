@@ -67,7 +67,8 @@ CASE_SETTINGS = {
     "regions": list,  # The regions the beam passes through, in order (see REGION_SETTINGS)
     "beam_energy_entry": BEAM_ENERGY,  # Beam energy where it enters the first region
     "angle_bin_width": ANGLE_BIN,  # Width of the emission-angle bins (output mesh)
-    "energy_bin_width": NEUTRON_ENERGY,  # Width of the neutron energy bins (output mesh)
+    # Width of the neutron energy bins (output mesh), or a table with one for each particle
+    "energy_bin_width": NEUTRON_ENERGY,
 }
 
 # Settings that were renamed: old name -> what to do. An error, not a warning: the old
@@ -102,7 +103,8 @@ OPTIONAL_CASE_SETTINGS = {
     # "3H", "helion" or "3He", "alpha" or "4He"
     "beam": "deuteron",
     # Emitted particle the source is made of, see nuclear.PARTICLES: "neutron", "photon",
-    # "proton", "deuteron", "triton", "helion", or "alpha" (all but neutrons need evaluated data)
+    # "proton", "deuteron", "triton", "helion", or "alpha" (all but neutrons need evaluated data);
+    # or a list of them, for a source of each from the same beam (see run_case)
     "particle": "neutron",
     # Beam energy at the backstop (BEAM_ENERGY); give it to calculate the one region value
     # left out
@@ -318,6 +320,32 @@ def _read_regions(where, items, named, materials, substeps=POSITION_SUBSTEPS, un
     return regions
 
 
+def _read_particles(where, given):
+    """Return the names of the particles a case emits, from its particle setting: one name or a
+    list of them."""
+    names = given if isinstance(given, list) else [given]
+    for name in names:
+        if not isinstance(name, str) or name not in PARTICLES:
+            known = ", ".join(f'"{n}"' for n in PARTICLES)
+            raise InputError(f"{where}: particle must be one of {known}, got {name!r}")
+    if not names or len(set(names)) < len(names):
+        raise InputError(
+            f"{where}: particle must list at least one particle, each once, got {given!r}"
+        )
+    return names
+
+
+def _particle_bin_width(where, widths, particle):
+    """Return the energy_bin_width of a particle, as given: widths is one for every particle, or
+    a table with one for each."""
+    if not isinstance(widths, dict):
+        return widths
+    _check_keys(f"{where} energy_bin_width", widths, PARTICLES, what="particle")
+    if particle not in widths:
+        raise InputError(f"{where}: energy_bin_width has no value for {particle}")
+    return widths[particle]
+
+
 def _read_nuclear_data(where, entries, input_path, config):
     """Check a nuclear_data list (None: the configuration's default) and return the entries
     to give BeamTarget: "drosg" and library names (from the configuration) as they are,
@@ -363,6 +391,8 @@ def load_input(path):
 
     Each returned settings dict has "source", the keyword arguments for BeamTarget
     (without name; values in the code's units, and the units of the results in units),
+    "particles", None or, if the case gives a list of particles, {particle: the keyword
+    arguments that replace those in source} ("source" is that of the first),
     "beam_direction", the beam direction in MCNP and OpenMC, and
     "entry_position" and "backstop_position" (one of them None, or both for the default
     placement).
@@ -413,6 +443,9 @@ def load_input(path):
         missing = [key for key in CASE_SETTINGS if key not in s]
         if missing:
             raise InputError(f"{where}: missing {', '.join(missing)}")
+        particles = _read_particles(where, s["particle"])
+        widths = [_particle_bin_width(where, s["energy_bin_width"], p) for p in particles]
+        s["energy_bin_width"] = widths[0]
         for key, expected in CASE_SETTINGS.items():
             _check_type(where, key, s[key], expected)
         _check_type(where, "position_substeps", s["position_substeps"], int)
@@ -460,9 +493,6 @@ def load_input(path):
         if s["beam"] not in BEAM_NAMES:
             names = ", ".join(f'"{n}"' for n in BEAM_NAMES)
             raise InputError(f"{where}: beam must be one of {names}, got {s['beam']!r}")
-        if s["particle"] not in PARTICLES:
-            names = ", ".join(f'"{n}"' for n in PARTICLES)
-            raise InputError(f"{where}: particle must be one of {names}, got {s['particle']!r}")
         backstop = None
         if s["beam_energy_backstop"] is not None:
             backstop = _read_measure(
@@ -518,11 +548,20 @@ def load_input(path):
             for i, v in enumerate(cooling)
         ]
         nuclear_data = _read_nuclear_data(where, s["nuclear_data"], path, config)
+        by_particle = {}  # With a list of particles, the settings that differ between them
+        for particle, width in zip(particles, widths):
+            own = {}  # The unit of this particle's results
+            value = _read_measure(where, "energy_bin_width", width, NEUTRON_ENERGY, own)
+            by_particle[particle] = {
+                "particle": particle,
+                "energy_bin_width": value,
+                "units": {**units, **own},
+            }
         resolved[name] = {
             "source": {
                 "regions": regions,
                 "beam": s["beam"],
-                "particle": s["particle"],
+                "particle": particles[0],
                 "beam_energy_entry": measured["beam_energy_entry"],
                 "beam_current": rate["beam_current"],
                 "yield_total": rate["yield_total"],
@@ -548,6 +587,7 @@ def load_input(path):
             },
             "beam_direction": s["beam_direction"],
             **positions,
+            "particles": by_particle if isinstance(s["particle"], list) else None,
         }
     return resolved
 
@@ -575,6 +615,25 @@ PARTICLE_FILES = (
 )  # fmt: skip
 
 
+def _remove_outputs(directory, everything=False):
+    """Remove the files of a particle source that an earlier run left in a case's directory
+    (PARTICLE_FILES and its plots), which would pass for this run's; if everything, its other
+    outputs too, and the directory if that empties it. Other files are left alone."""
+    directory = Path(directory)
+    plots = directory / "plots"
+    old = [directory / file for file in PARTICLE_FILES]
+    for particle in PARTICLES:
+        old += plots.glob(f"{particle}_*.png")
+    if everything:
+        old += [directory / "source.h5", directory / "summary.toml", plots / "beam.png"]
+    for path in old:
+        path.unlink(missing_ok=True)
+    if everything:
+        for folder in (plots, directory):
+            if folder.is_dir() and not any(folder.iterdir()):
+                folder.rmdir()
+
+
 def write_openmc_module(directory):
     """Write a copy of openmc_source.py to directory, next to the source.h5 it reads, headed by
     the code version that wrote them. It imports nothing from beamtarget, so OpenMC models can
@@ -599,10 +658,51 @@ def run_case(name, settings, output_dir="output", input_file=None, name_width=0,
     plots/*.png and surface.html (see docs/outputs.md), and returns the BeamTarget. A case that
     makes only isotopes gets source.h5, summary.toml and the plot of the beam, and any files of a
     particle source left there by an earlier run are removed.
+
+    A case with a list of particles gets all of these for each one, in
+    <output_dir>/<name>/<particle>/, and a list of BeamTargets is returned. They have the same
+    beam: with yield_total, that is the yield of the first particle, which sets the beam current
+    of the others. The outputs of an earlier run for particles no longer listed are removed.
+
     input_file, if given, is recorded in the summary and the SDEF header. The case's result
     line pads its name to name_width characters (the longest name of the run), so the lines
     line up.
     """
+    case_dir = Path(output_dir, name)
+    particles = settings.get("particles")
+    for particle in PARTICLES:
+        if particle not in (particles or ()):
+            _remove_outputs(case_dir / particle, everything=True)
+    if particles is None:
+        return _run_particle(name, settings, output_dir, input_file, name_width, plots)
+    _remove_outputs(case_dir, everything=True)  # Of a run with a single particle
+    sources = []
+    for particle, own in particles.items():
+        source = {**settings["source"], **own}
+        if sources:
+            source.update(beam_current=sources[0].beam_current, yield_total=None)
+        sources.append(
+            _run_particle(
+                f"{name}/{particle}",
+                {**settings, "source": source},
+                output_dir,
+                input_file,
+                name_width,
+                plots,
+            )
+        )
+    return sources
+
+
+def _case_labels(name, settings):
+    """The names a case's result lines have (see run_case)."""
+    particles = settings["particles"]
+    return [name] if particles is None else [f"{name}/{particle}" for particle in particles]
+
+
+def _run_particle(name, settings, output_dir, input_file, name_width, plots):
+    """Calculate a case for one particle and write its outputs to <output_dir>/<name>/ (see
+    run_case)."""
     t0 = time.time()
     s = settings["source"]
     if s["beam_current"] is None:
@@ -630,12 +730,7 @@ def run_case(name, settings, output_dir="output", input_file=None, name_width=0,
         write_openmc_module(case_dir)
         source.write_mcnp_sdef(os.path.join(case_dir, "source.sdef"), direction, run_info, entry)
     else:
-        # Those of an earlier run would pass for this case's
-        old = [Path(case_dir, file) for file in PARTICLE_FILES]
-        for p in PARTICLES:
-            old += Path(case_dir, "plots").glob(f"{p}_*.png")
-        for path in old:
-            path.unlink(missing_ok=True)
+        _remove_outputs(case_dir)
     if plots:
         source.make_plots(os.path.join(case_dir, "plots"))
         if emits:  # The energy-angle surfaces, to turn around in a web browser (see webview.py)
@@ -686,7 +781,8 @@ def main(argv=None):
         description="Calculate neutron source terms for the cases in a TOML input file. "
         "Each case is written to <output-dir>/<case>/: source.h5, openmc_source.py, "
         "source.sdef, plots/, surface.html, summary.toml, axial_profile.txt, "
-        "energy_spectrum.txt, and angular_distribution.txt.",
+        "energy_spectrum.txt, and angular_distribution.txt. A case with a list of particles has "
+        "a directory of these for each, <output-dir>/<case>/<particle>/.",
     )
     parser.add_argument("input", help="TOML input file (see examples/generic.toml)")
     parser.add_argument(
@@ -744,7 +840,7 @@ def main(argv=None):
         f"Running {len(cases)} case(s) from {args.input} on {cores} core(s), "
         f"{processes} at a time; results in {os.path.join(args.output_dir, '')}"
     )
-    width = max(len(name) for name in cases)
+    width = max(len(label) for name in cases for label in _case_labels(name, cases[name]))
     # The likely slowest first, so that none starts last and holds up the end
     order = sorted(cases, key=lambda name: -_expected_cost(cases[name]))
     if processes > 1:

@@ -32,6 +32,24 @@ def test_one_source_per_filled_cell(h5_path, mixed_source):
     assert all(str(src.particle) == "neutron" for src in sources)
 
 
+def test_directory_of_several_particles(tmp_path, mixed_source, h5_path):
+    """A case's directory gives the sources of all its particles, from the folder of each."""
+    with pytest.raises(ValueError, match="no source.h5 in a folder named after a particle"):
+        get_openmc_sources(tmp_path)
+    for particle in ("neutron", "photon"):
+        mixed_source.write_hdf5(tmp_path / particle / "source.h5", direction="-z")
+        with h5py.File(tmp_path / particle / "source.h5", "r+") as hf:
+            if particle == "photon":  # The same numbers, as photons
+                hf.attrs["particle"] = particle
+                for key in [k for k in hf if k.startswith("neutron")]:
+                    hf.move(key, key.replace("neutron", particle, 1))
+    sources = get_openmc_sources(tmp_path, direction="+x", entry_position=[1.0, 2.0, 3.0])
+    each = len(get_openmc_sources(h5_path))
+    assert [str(s.particle) for s in sources] == ["neutron"] * each + ["photon"] * each
+    assert sum(s.strength for s in sources) == pytest.approx(2 * mixed_source.yield_total)
+    assert all(tuple(s.space.origin) == (1.0, 2.0, 3.0) for s in sources)
+
+
 def test_case_placement(h5_path, mixed_source):
     """By default the source sits where the case put it: along -z, the backstop at 0."""
     L = mixed_source.x_grid_out[-1]

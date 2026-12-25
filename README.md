@@ -28,7 +28,8 @@ is funded by SHINE Technologies.
   evaluation) are split exactly at the bin edges, so they need no internal angle mesh.
 - **Photons and light ions:** `particle = "photon"` (or `"proton"`, `"deuteron"`, `"triton"`,
   `"helion"`, or `"alpha"`) in a case gives the source of that particle instead, from evaluated
-  data. Photon lines are Doppler shifted, and broadened by the recoil of the nucleus
+  data. A list, such as `particle = ["neutron", "photon"]`, gives a source of each from one case.
+  Photon lines are Doppler shifted, and broadened by the recoil of the nucleus
   where the data identify it.
 - **Straggling** (optional, `straggling = true`): the spread of the beam's energy and direction
   as it slows down.

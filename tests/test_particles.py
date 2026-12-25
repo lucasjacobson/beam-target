@@ -593,6 +593,104 @@ def test_particle_setting(tmp_path):
         load_input(path)
 
 
+SEVERAL = f"""
+[materials.Be]
+phase = "solid"
+atoms = {{ Be = 1.0 }}
+density = "1.848 g/cm3"
+
+[cases.Be]
+beam = "proton"
+particle = ["neutron", "photon"]
+regions = [{{ material = "Be", length = "2 mm", wall_radius = "1 cm", position_bins = 5 }}]
+beam_energy_entry = "18 MeV"
+beam_current = "1 mA"
+beam_radius_entry = "1 mm"
+angle_bin_width = "30 deg"
+energy_bin_width = {{ neutron = "0.2 MeV", photon = "50 keV" }}
+nuclear_data = ['{LIB_BE}']
+"""
+
+
+def run_text(tmp_path, text, plots=False):
+    path = tmp_path / "input.toml"
+    path.write_text(text)
+    return run_case("Be", load_input(path)["Be"], output_dir=tmp_path / "out", plots=plots)
+
+
+def files_in(directory):
+    return {str(p.relative_to(directory).as_posix()) for p in directory.rglob("*") if p.is_file()}
+
+
+def test_several_particles_match_cases_of_their_own(tmp_path):
+    """A list of particles gives the same source of each as a case with that particle alone."""
+    sources = run_text(tmp_path, SEVERAL)
+    assert [s.particle.name for s in sources] == ["neutron", "photon"]
+    assert [s.energy_bin_width for s in sources] == [0.2 * MEV, 50 * KEV]
+    assert [s.units["neutron_energy"] for s in sources] == ["MeV", "keV"]
+    assert files_in(tmp_path / "out/Be") == {
+        f"{particle}/{file}"
+        for particle in ("neutron", "photon")
+        for file in (
+            "source.h5", "source.sdef", "summary.toml", "openmc_source.py",
+            "axial_profile.txt", "energy_spectrum.txt", "angular_distribution.txt",
+        )
+    }  # fmt: skip
+    for s in sources:
+        text = SEVERAL.replace('["neutron", "photon"]', f'"{s.particle.name}"')
+        alone = run_text(tmp_path, text)
+        assert alone.energy_bin_width == s.energy_bin_width
+        assert alone.neutrons.keys() == s.neutrons.keys()
+        for rxn in s.neutrons:
+            assert np.array_equal(alone.neutrons[rxn], s.neutrons[rxn])
+
+
+def test_several_particles_from_a_yield(tmp_path):
+    """The yield is that of the first particle, and sets the current for all of them."""
+    text = SEVERAL.replace('beam_current = "1 mA"', "yield_total = 1e12")
+    neutron, photon = run_text(tmp_path, text)
+    assert neutron.yield_total == pytest.approx(1e12, rel=1e-12)
+    assert photon.beam_current == neutron.beam_current
+    (reference, _) = run_text(tmp_path, SEVERAL)
+    per_ampere = neutron.yield_total / neutron.beam_current
+    assert reference.yield_total / reference.beam_current == pytest.approx(per_ampere, rel=1e-12)
+
+
+def test_changing_the_particles_leaves_no_old_outputs(tmp_path):
+    """Outputs of an earlier run for other particles go; the user's own files stay."""
+    single = SEVERAL.replace('["neutron", "photon"]', '"photon"')
+    run_text(tmp_path, single, plots=True)
+    out = tmp_path / "out/Be"
+    (out / "notes.txt").write_text("mine")
+    assert (out / "source.h5").exists() and (out / "plots/photon_energy.png").exists()
+    run_text(tmp_path, SEVERAL)
+    assert {f.split("/")[0] for f in files_in(out)} == {"neutron", "photon", "notes.txt"}
+    (out / "photon/notes.txt").write_text("mine")
+    run_text(tmp_path, SEVERAL.replace('["neutron", "photon"]', '["neutron"]'))
+    assert files_in(out / "photon") == {"notes.txt"}
+    assert (out / "neutron/source.h5").exists()
+    run_text(tmp_path, single)
+    assert (out / "source.h5").exists() and not (out / "neutron").exists()
+
+
+@pytest.mark.parametrize(
+    "old, new, message",
+    [
+        ('["neutron", "photon"]', "[]", "at least one particle"),
+        ('["neutron", "photon"]', '["photon", "photon"]', "each once"),
+        ('["neutron", "photon"]', '["neutron", 1]', "particle must be one of"),
+        (', photon = "50 keV"', "", "energy_bin_width has no value for photon"),
+        ("photon = ", "gluon = ", "unknown particle.* gluon"),
+        ('"50 keV"', '"50 cm"', "energy_bin_width"),
+    ],
+)
+def test_invalid_particle_lists(tmp_path, old, new, message):
+    path = tmp_path / "input.toml"
+    path.write_text(SEVERAL.replace(old, new))
+    with pytest.raises(ValueError, match=message):
+        load_input(path)
+
+
 def test_plot_label():
     assert _plot_label("184W(p,xg)") == "$^{184}$W(p,xγ)"
 

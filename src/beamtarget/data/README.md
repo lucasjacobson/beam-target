@@ -449,6 +449,15 @@ of the total yields measured at 62-65 MeV, and 64-81% of Lone's 0° yields at 14
 disagree among themselves too. For ⁷Li(p,n) at 1.97-2.18 MeV (Bikchurina et al., 2021), DROSG
 and ENDF/B-VIII.1 agree with each other within 2%, and give 0-25% more neutrons than measured.
 
+For D/T gas, the one absolute yield found is that of a windowless tritium target at 7.5 torr, about
+50 cm long, with (3.6 ± 0.3) mA of 210 keV deuterons (Chenevert et al., 1977): (1.8 ± 0.3) × 10¹² n/s.
+This code gives 2.1 × 10¹² n/s in pure tritium at 20 °C and 1.8 × 10¹² n/s at 77 °C, so they agree
+within the measurement's 17%. The abstract gives neither the gas temperature nor its purity. A later
+abstract from the same group (DeLuca et al., 1978) gives (1.7 ± 0.4) × 10¹² n/s with a 10 mA beam at
+the same energy and pressure, less than a third of the 5.8 × 10¹² n/s calculated for 50 cm at 20 °C.
+It does not say how much of the current reached the target, or how much the beam heated and thinned
+the gas, so this is unexplained.
+
 **Not modeled.** Neutrons made by secondary charged particles (protons, deuterons, and alphas
 emitted in reactions, which can react again), a few percent at most at 70 MeV in the cases
 above; and charged-particle elastic scattering, which deflects the beam slightly.
@@ -707,3 +716,7 @@ Measurements compared with above:
   arXiv:1504.07399.
 - T. Bikchurina et al., "The measurement of the neutron yield of the ⁷Li(p,n)⁷Be reaction in
   lithium targets", Biology 10 (2021) 824.
+- G. M. Chenevert et al., "A tritium gas target as an intense source of 14 MeV neutrons", Nucl.
+  Instrum. Methods 145 (1977) 149–155 (abstract only).
+- P. M. DeLuca et al., "Performance of a gas target neutron source for radiotherapy", Phys. Med.
+  Biol. 23 (1978) 876 (abstract only).

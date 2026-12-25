@@ -18,6 +18,11 @@ A case with `isotopes = true` that makes nuclides but none of its `particle`, su
 `summary.toml`, and `plots/beam.png` are written, with a warning, and the other files are removed
 if an earlier run of the case left them.
 
+A case with a list of particles, such as `particle = ["neutron", "photon"]`, has all of these
+files for each one, in a folder named after it: `<output-dir>/<case>/neutron/`,
+`<output-dir>/<case>/photon/`. When a case is run again with other particles, the files of those
+it no longer has are removed.
+
 This page describes a neutron source. When the case's `particle` is another one, that particle
 takes the neutron's place everywhere, in names too: `photons_<rxn>`, `photon_energy_grid_<rxn>`,
 `mean_photon_energy`, `photon_energy.png`, and rates in photons/s, for example.
@@ -143,16 +148,15 @@ from openmc_source import get_openmc_sources
 settings.source = get_openmc_sources("output/DT90/source.h5")
 ```
 
-For a source of several particles, such as neutrons and photons, run one case for each with the
-same beam and target, and add the lists; the strengths stay absolute rates:
+For a case with a list of particles, such as `particle = ["neutron", "photon"]`, give the case's
+directory to get the sources of all of them together; the strengths stay absolute rates:
 
 ```python
-settings.source = get_openmc_sources("output/neutrons/source.h5") + get_openmc_sources(
-    "output/photons/source.h5"
-)
+settings.source = get_openmc_sources("output/p_Be_both")
 ```
 
-An SDEF card holds one of them, so MCNP needs a run for each, with its own `yield_total`.
+An SDEF card holds one particle, so MCNP needs a run for each: multiply the tallies of each run by
+its own `yield_total`, then add them.
 
 The first lines of `openmc_source.py` name the beam-target version that wrote it, and it carries beam-target's MIT
 license notice, which must stay with it.

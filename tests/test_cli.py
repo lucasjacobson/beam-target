@@ -114,6 +114,7 @@ EXAMPLE_CASES = [
     "t_D2",
     "p_Be_thick",
     "p_Be_photons",
+    "p_Be_both",
     "DT50_gaussian",
     "DT50_wobbled",
     "DT50_srim",

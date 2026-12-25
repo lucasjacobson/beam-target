@@ -1,13 +1,14 @@
 # TODO
 
-Open items as of 24 December 2026. The most useful items come first in each list.
+Open items as of 25 December 2026. The most useful items come first in each list.
 What the code leaves out on purpose is described under
 [Assumptions and limitations](README.md#assumptions-and-limitations).
 
 ## Validation
 
-- [ ] Compare D/T gas target yields with measurements. They are pinned against changes, but the
-      measurements in the data README cover only lithium and beryllium targets.
+- [ ] Find a better measurement of D/T gas target yields. One tritium gas target agrees within its 17%
+      uncertainty, but another from the same group gives less than a third of the calculated yield
+      (see the data README). Their full papers may say why.
 - [ ] Find out why FENDL-3.2c gives only 77–78% of Lone's 0° yields for deuterons on thick beryllium
       at 14.8–23 MeV.
 
@@ -30,7 +31,6 @@ Checks:
 
 Features:
 
-- [ ] Emit several kinds of particles from one case, such as neutrons and photons together.
 - [ ] Let the emitting nucleus slow down before it emits. Lines from long-lived levels in solids,
       such as ¹⁶O at 6.13 MeV, come out too wide.
 - [ ] Broaden photon lines in lumped (MT=5) and breakup channels, where the evaluation doesn't say

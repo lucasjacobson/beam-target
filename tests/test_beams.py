@@ -216,3 +216,14 @@ def test_unknown_beam_rejected(beam):
 def test_beam_names(nuclide, name, key):
     """Each beam particle can be named by its nuclide or its particle name."""
     assert beam_key(nuclide) == beam_key(name) == key
+
+
+def test_tritium_gas_target_measurement():
+    """210 keV deuterons, (3.6 +- 0.3) mA, on 50 cm of tritium at 7.5 torr made
+    (1.8 +- 0.3)e12 n/s (Chenevert et al., 1977; see the data README). Its temperature is not
+    given: 20 C here."""
+    s = make_source(
+        material=_gas("T2"), beam_energy_entry=210.0, beam_current=3.6, pressure=[7.5],
+        temperature=[20.0], length=[50.0],
+    )  # fmt: skip
+    assert s.yield_total == pytest.approx(1.8e12, abs=0.3e12)

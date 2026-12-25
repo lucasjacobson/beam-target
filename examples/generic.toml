@@ -217,15 +217,29 @@ regions           = [
     { material = "Be", length = "0.5 cm", wall_radius = "4 cm", position_bins = 50, position_substeps = 20 },
 ]
 
-# The photons the same target emits instead of its neutrons (one kind of particle per case; the
-# beam is the same): mostly the 3.56 MeV line of 6Li from 9Be(p,a), Doppler broadened. "proton",
-# "deuteron", "triton", "helion", and "alpha" work the same way; all need evaluated data.
+# The photons the same target emits instead of its neutrons: mostly the 3.56 MeV line of 6Li from
+# 9Be(p,a), Doppler broadened. "proton", "deuteron", "triton", "helion", and "alpha" work the
+# same way; all need evaluated data.
 [cases.p_Be_photons]
 beam              = "proton"
 particle          = "photon"
 beam_energy_entry = "18 MeV"
 beam_current      = "0.1 mA"
 energy_bin_width  = "0.02 MeV"
+nuclear_data      = ["../tests/data/endf/ENDF-B-VIII.1"]
+regions           = [
+    { material = "Be", length = "0.5 cm", wall_radius = "4 cm", position_bins = 50, position_substeps = 20 },
+]
+
+# Both from one case: a source of each particle, in p_Be_both/neutron/ and p_Be_both/photon/.
+# energy_bin_width is one width for all of them, or a table with one for each. With yield_total
+# instead of beam_current, it is the yield of the first particle.
+[cases.p_Be_both]
+beam              = "proton"
+particle          = ["neutron", "photon"]
+beam_energy_entry = "18 MeV"
+beam_current      = "0.1 mA"
+energy_bin_width  = { neutron = "0.1 MeV", photon = "0.02 MeV" }
 nuclear_data      = ["../tests/data/endf/ENDF-B-VIII.1"]
 regions           = [
     { material = "Be", length = "0.5 cm", wall_radius = "4 cm", position_bins = 50, position_substeps = 20 },

@@ -38,6 +38,8 @@ emission angle, and particle energy: there is one source for each (position bin,
 of the output mesh, each with its own energy spectrum (all the reactions together).
 """
 
+import os
+
 import h5py
 import numpy as np
 
@@ -203,8 +205,10 @@ def _merged_spectrum(grids, spectra):
 
 def get_openmc_sources(path, direction=None, entry_position=None, backstop_position=None):
     """Return a list of openmc.IndependentSource for the source in a source.h5 file, of the
-    particle it was calculated for (neutrons, photons, ...). To use several together, add the
-    lists of their files (each calculated with the same beam current).
+    particle it was calculated for (neutrons, photons, ...). For a case with a list of
+    particles, path can be the case's directory: the sources of all its particles are returned
+    together, from the source.h5 in the folder of each. To combine other files, add their lists
+    (each calculated with the same beam current).
 
     There is one source for each (position bin, emission-angle bin) of the output mesh that
     has particles:
@@ -230,7 +234,7 @@ def get_openmc_sources(path, direction=None, entry_position=None, backstop_posit
     backstop_position the case was run with, stored in the file), unless moved here:
 
     Args:
-        path: The source.h5 file.
+        path: The source.h5 file, or the directory of a case with a list of particles.
         direction: Beam direction: one of DIRECTIONS ("-x", ..., "+z") or any vector
             (x, y, z). None keeps the case's.
         entry_position: Point where the beam enters the first region, (x, y, z) [cm].
@@ -246,6 +250,17 @@ def get_openmc_sources(path, direction=None, entry_position=None, backstop_posit
 
     if entry_position is not None and backstop_position is not None:
         raise ValueError("give entry_position or backstop_position, not both")
+
+    if os.path.isdir(path):
+        files = [os.path.join(path, name, "source.h5") for name in PARTICLES]
+        files = [file for file in files if os.path.isfile(file)]
+        if not files:
+            raise ValueError(f"{path}: no source.h5 in a folder named after a particle")
+        return [
+            source
+            for file in files
+            for source in get_openmc_sources(file, direction, entry_position, backstop_position)
+        ]
 
     with h5py.File(path, "r") as hf:
         _check_format(path, hf)

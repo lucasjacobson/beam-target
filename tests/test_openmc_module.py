@@ -17,7 +17,7 @@ from beamtarget.version import CODE_URL, get_code_version
 
 
 def test_imports_nothing_from_beamtarget():
-    """Only numpy, h5py, and (inside get_openmc_sources) openmc."""
+    """Only os, numpy, h5py, and (inside get_openmc_sources) openmc."""
     with open(OPENMC_MODULE, encoding="utf-8") as f:
         tree = ast.parse(f.read())
     imported = set()
@@ -27,7 +27,7 @@ def test_imports_nothing_from_beamtarget():
         elif isinstance(node, ast.ImportFrom):
             assert node.level == 0, "relative import"
             imported.add(node.module.split(".")[0])
-    assert imported == {"h5py", "numpy", "openmc"}
+    assert imported == {"os", "h5py", "numpy", "openmc"}
 
 
 def test_directions_match_sdef_directions():
