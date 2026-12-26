@@ -8,9 +8,9 @@ from .openmc_source import gaussian_radial_table
 from .results import _make_parent_dir
 from .units import MEV
 
-# Beam radii [cm] that agree to this many decimal places share a distribution in the correlated
+# Beam radii that agree to this many significant digits share a distribution in the correlated
 # SDEF card: those of a beam that fills the wall can differ in the last digit
-SAME_RADIUS_DECIMALS = 12
+SAME_RADIUS_DIGITS = 12
 
 # The highest number a distribution can have in MCNP
 MAX_DISTRIBUTION = 999
@@ -301,7 +301,7 @@ class SdefCard:
         """Return distribution sid, of the radius: uniform in area out to the beam edge radius r
         [cm], or for a Gaussian beam the Gaussian of standard deviation sigma [cm] cut off there
         (a density, interpolated linearly)."""
-        edge = f"{r:.15f}"  # In full, like the cosines
+        edge = repr(float(r))  # Exactly as stored, however small
         if self.beam_profile != "gaussian":
             return f"  si{sid:<3d} 0 {edge}"
         radii, density = gaussian_radial_table(sigma, r, self.beam_wobble_radius or 0)
@@ -353,9 +353,8 @@ class SdefCard:
         angles = np.flatnonzero(np.any(joint > 0, 0))[::-1]  # From 180 degrees
         isotropic = self.num_angle_bins_out == 1
         edges = np.column_stack((self.radius_mids_out[bins], self._radial_sigmas()[bins]))
-        _, first, radius_of = np.unique(
-            np.round(edges, SAME_RADIUS_DECIMALS), axis=0, return_index=True, return_inverse=True
-        )
+        alike = [[float(f"{x:.{SAME_RADIUS_DIGITS}g}") for x in edge] for edge in edges]
+        _, first, radius_of = np.unique(alike, axis=0, return_index=True, return_inverse=True)
         radii = edges[first]
         fixed = 5 + len(bins) + (0 if isotropic else len(angles))
         fixed += len(radii) if len(radii) > 1 else 0

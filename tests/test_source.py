@@ -650,13 +650,24 @@ def test_sdef_number_formats(mixed_source):
     cosines = [float(v) for v in entries]
     np.testing.assert_allclose(cosines, mixed_source.cosine_grid_out[::-1], rtol=0, atol=5e-16)
     assert all(b > a for a, b in zip(cosines, cosines[1:]))
-    # Radii in full, with 15 decimal places too; scraped percentages with 2
+    # Radii exactly as stored; scraped percentages with 2 decimal places
     radii = re.findall(r"^  si1\d\d +0 (\S+)", text, re.M)
-    assert radii and all(re.fullmatch(r"\d+\.\d{15}", r) for r in radii)
-    expected = mixed_source.radius_mids_out[::-1]  # -z: reversed
-    np.testing.assert_allclose([float(r) for r in radii], expected, rtol=0, atol=1e-15)
+    assert radii and [float(r) for r in radii] == list(mixed_source.radius_mids_out[::-1])
     scraped = re.findall(r"\$ \((\S+)% scraped\)", text)
     assert scraped and all(re.fullmatch(r"\d+\.\d{2}", p) for p in scraped)
+
+
+@pytest.mark.parametrize("correlated", [False, True])
+def test_sdef_tiny_radii(correlated):
+    """Radii are written exactly however small, and stay distinct in both cards."""
+    source = make_source(beam_radius_entry=2.5e-16, divergence=[1e-15])
+    text = source.get_mcnp_sdef(correlated=correlated)
+    first = 101
+    if correlated:
+        first = int(re.search(r"Beam radii\nc\n  si(\d+)", text).group(1))
+    radii = {float(r) for n, r in re.findall(r"^  si(\d+) +0 (\S+)", text, re.M) if int(n) >= first}
+    assert set(source.radius_mids_out) <= radii
+    assert len(set(source.radius_mids_out)) > 1 and min(source.radius_mids_out) > 0
 
 
 def test_sdef_entries_line_up(mixed_source):
