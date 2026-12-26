@@ -193,7 +193,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             units (eV, A, Pa, K, rad, cm, g/cm3). The MCNP SDEF is in MCNP's units (cm, MeV)
             whatever these are.
         beam_sigma: Standard deviation [cm] of a round Gaussian beam, in each direction across
-            it, instead of a uniform one (beam_radius_entry None). It cannot diverge, and the
+            it, instead of a uniform one (beam_radius_entry None). It grows by the divergence, and the
             walls cut it off: the part beyond the narrowest wall met so far is scraped (see
             calculate_scraping).
         beam_wobble_radius: For a Gaussian beam: the radius [cm] of the circle its center is
@@ -518,10 +518,6 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
                 self.beam_max_radius is None or self.beam_max_radius > 0,
                 "beam_max_radius must be positive",
             )
-            require(
-                np.all(self.divergence == 0),
-                "a Gaussian beam (beam_sigma) cannot diverge: set every region's divergence to 0",
-            )
         for attr in ["position_bins", "position_substeps"]:
             counts = getattr(self, attr)
             require(np.all(counts == np.round(counts)), f"{attr} must be whole numbers")
@@ -634,6 +630,11 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             for rxn, density in self.target_density_per_region.items()
         }
         self.divergence_mids = np.repeat(self.divergence, self.position_bins_internal)
+        # The variance of the beam's direction [rad^2], in each plane, from its divergence: that
+        # of the edge of a uniform beam (a disc of directions), or 1 sigma of a Gaussian one
+        self.direction_variance_mids = self.divergence_mids**2
+        if self.beam_profile == "uniform":
+            self.direction_variance_mids /= 4
 
     def _target_fractions(self, reaction):
         """Return the fraction of each region's atoms that are the reaction's target isotope."""
@@ -827,7 +828,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
 
         rows = self._output_position_index()[k]
         energy = occupancy.energy[m]
-        angle = occupancy.angle_variance[m] + self.divergence_mids[k] ** 2 / 4
+        angle = occupancy.angle_variance[m] + self.direction_variance_mids[k]
         with np.errstate(invalid="ignore", divide="ignore"):
             moving, mean, square, tilt = (
                 np.bincount(rows, path * f, minlength=self.position_bins_total)
@@ -841,8 +842,8 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
     def calculate_scraping(self, use_atan=False):
         """Grow the beam radius with divergence and work out how much is scraped.
 
-        A Gaussian beam (beam_sigma) does not diverge; the walls cut it off instead (see
-        _gaussian_scraping). For a uniform beam:
+        The walls cut a Gaussian beam (beam_sigma) off, as described in _gaussian_scraping. For
+        a uniform beam:
 
         The beam profile is assumed flat and to expand self-similarly: a particle at a
         fraction f of the beam radius r stays at f r. It is scraped off where f r exceeds the
@@ -869,15 +870,12 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         walls = np.where(np.isnan(self.wall_radius), np.inf, self.wall_radius)
         wall_mids = np.repeat(walls, self.position_bins_internal)
         self.wall_grid = np.append(wall_mids[0], wall_mids)
+        divergence_mids = np.arctan(self.divergence_mids) if use_atan else self.divergence_mids
+        growth = np.append(0, np.cumsum(divergence_mids * self.dx))  # By the divergence [cm]
         if self.beam_profile == "gaussian":
-            self._gaussian_scraping(wall_mids)
+            self._gaussian_scraping(wall_mids, growth)
         else:
-            if use_atan:
-                divergence_mids = np.arctan(self.divergence_mids)
-            else:
-                divergence_mids = self.divergence_mids
-            steps = np.cumsum(divergence_mids * self.dx)
-            free_radius = self.beam_radius_entry + np.append(0, steps)  # Without the walls [cm]
+            free_radius = self.beam_radius_entry + growth  # Without the walls [cm]
             if self.occupancy is not None:
                 free_radius = np.sqrt(free_radius**2 + 4 * self.occupancy.sideways_variance)
             kept = np.minimum.accumulate(np.minimum(1.0, self.wall_grid / free_radius))
@@ -907,7 +905,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             square = self.sigma_grid**2
             self.sigma_grid_out = self.sigma_grid[self.out_grid_inds]
             self.sigma_mids_out = np.sqrt(condense((square[:-1] + square[1:]) / 2))
-            if self.occupancy is None:
+            if np.ptp(self.sigma_grid) == 0:
                 self.sigma_mids_out[:] = self.beam_sigma  # Exactly
 
     def beam_radial_cdf(self, r, sigma=None):
@@ -940,21 +938,23 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             out[here] = np.interp(own, nodes, [self.beam_radial_cdf(radius, s) for s in nodes])
         return out
 
-    def _gaussian_scraping(self, wall_mids):
-        """Scraping of a Gaussian beam (beam_sigma, wobbled around beam_wobble_radius), which
-        does not diverge: the walls cut it off. All of the beam current lies within its own
-        maximum radius c (beam_max_radius, if given: the profile is renormalized there). Its
-        part beyond the narrowest wall radius a met so far is scraped, a fraction
-        1 - F(min(a, c)) / F(c) (F: beam_radial_cdf), and the part left is the profile cut off
-        at min(a, c). The beam enters whole (the entry point has no wall), so the part beyond
-        the first wall is scraped in the first step, with its power deposited on that wall.
-        The beam edge radius (radius_grid), where the neutrons are made, is that cut-off
-        radius from the entry point on (with the first wall there, not as the beam enters),
-        or GAUSSIAN_EDGE_SIGMAS standard deviations beyond the wobbling radius where nothing
-        cuts the beam. With scattering the standard deviation (sigma_grid) grows along the beam,
-        and the beam's own maximum radius with it, so that it still holds all of the beam."""
+    def _gaussian_scraping(self, wall_mids, growth):
+        """Scraping of a Gaussian beam (beam_sigma, wobbled around beam_wobble_radius): the
+        walls cut it off. All of the beam current lies within its own maximum radius c
+        (beam_max_radius, if given: the profile is renormalized there). The fraction left within
+        a wall of radius a is F(min(a, c)) / F(c) (F: beam_radial_cdf), and the beam keeps the
+        smallest so far. The part left is the profile cut off at min(a, c). The beam enters
+        whole (the entry point has no wall), so the part beyond the first wall is scraped in the
+        first step, with its power deposited on that wall. The beam edge radius (radius_grid),
+        where the neutrons are made, is that cut-off radius from the entry point on (with the
+        first wall there, not as the beam enters), or GAUSSIAN_EDGE_SIGMAS standard deviations
+        beyond the wobbling radius where nothing cuts the beam. The divergence (growth [cm], at
+        each grid point) adds to the standard deviation (sigma_grid) and scattering adds to its
+        square; the circle of the wobble stays as it is. The beam's own maximum radius, and the
+        edge a wall has cut, grow with it: past an aperture, in a wider wall, the beam spreads
+        again."""
         wobble = self.beam_wobble_radius or 0.0
-        sigma = np.full(len(wall_mids) + 1, self.beam_sigma)
+        sigma = self.beam_sigma + growth
         if self.occupancy is not None:
             sigma = np.sqrt(sigma**2 + self.occupancy.sideways_variance)
         self.sigma_grid = sigma
@@ -962,7 +962,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         whole = self.beam_radial_cdf(top)
         center = wobble if top > wobble else 0.0
         top = center + (top - center) * sigma / self.beam_sigma
-        wall = np.minimum.accumulate(np.append(np.inf, wall_mids))  # Narrowest wall so far
+        wall = np.append(np.inf, wall_mids)  # The beam enters whole
 
         def left(wall, sigma, top):
             """The fraction of the beam within the wall: all of it if that is beyond its own
@@ -971,12 +971,14 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
 
         kept = np.minimum.accumulate(left(wall, sigma, top))
         self.scrape_grid = 1 - kept
-        edge = np.minimum(np.minimum(wall, top), wobble + GAUSSIAN_EDGE_SIGMAS * sigma)[1:]
+        cut = wall.copy()  # The edge the walls have cut so far
+        for i in np.flatnonzero(np.isfinite(cut[:-1])):
+            cut[i + 1] = min(wall[i + 1], cut[i] * sigma[i + 1] / sigma[i])
+        edge = np.minimum(np.minimum(cut, top), wobble + GAUSSIAN_EDGE_SIGMAS * sigma)[1:]
         self.radius_grid = np.append(edge[0], edge)
         # At the middle of each step
-        wall_mid = np.minimum(wall[:-1], wall_mids)
         self.kept_step_mids = np.minimum(
-            kept[:-1], left(wall_mid, (sigma[:-1] + sigma[1:]) / 2, (top[:-1] + top[1:]) / 2)
+            kept[:-1], left(wall_mids, (sigma[:-1] + sigma[1:]) / 2, (top[:-1] + top[1:]) / 2)
         )
 
     def calculate_attenuation(self):

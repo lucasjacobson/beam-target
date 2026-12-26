@@ -214,7 +214,9 @@ including:
   spreads the directions: it is the angle at the beam's edge, which gives half of it (1 sigma) in
   each plane, added in squares to the scattering's. The directions are not in step with the distance
   from the axis. With `energy_straggling` and `scattering` both off it only grows the
-  radius, and the beam particles move along the axis.
+  radius, and the beam particles move along the axis. For a Gaussian beam (`beam_sigma`) the
+  divergence is 1 sigma instead, not the edge: how fast its standard deviation grows, and the spread
+  of the directions in each plane. The same beam as a uniform one has half its divergence.
 - **Isotope production** counts only what the beam makes directly, as a rate [atoms/s] (for a
   radioactive nuclide also its saturation activity, in Bq, if nothing feeds it), with no reactions of
   neutrons or other secondary particles. The activity (`irradiation_time`) is for a constant beam current;
@@ -231,9 +233,9 @@ including:
   and expands self-similarly, so the scraped fraction is that of a flat profile. This is not
   necessarily conservative: it scrapes more than a centrally peaked beam, but less than a
   hollow one. A round Gaussian beam (`beam_sigma`, its standard deviation across the beam)
-  must not diverge; the walls cut it off, and the part beyond the narrowest wall met so far is
-  scraped. Its center can be wobbled around a circle (`beam_wobble_radius`; the time average
-  is used), and it can have its own outer radius (`beam_max_radius`), within which all of the
+  is cut off by the walls, and what is beyond them is scraped; the rest spreads again past an aperture.
+  Its center can be wobbled around a circle (`beam_wobble_radius`; the time average is used),
+  which stays the same size along the beam, and it can have its own outer radius (`beam_max_radius`), within which all of the
   current lies. Only the neutrons' birth positions and the scraping depend on the profile.
 - **Compounds and mixtures** stop the beam as the sum of their atoms (Bragg additivity). SRIM's
   compound corrections (for water vapor, CO₂, air, etc.) are not applied, a few-percent

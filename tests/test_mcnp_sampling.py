@@ -140,11 +140,11 @@ CASES = {
         dict(beam_radius_entry=None, beam_sigma=0.4, divergence=[0.0]),
         "-x", "backstop_position", (0.0, 0.0, 0.0),
     ),
-    # A Gaussian beam cut off again by a narrower second wall: one table per output bin
+    # A diverging Gaussian beam cut off again by a narrower second wall: one table per output bin
     "gaussian_walls": (
         dict(
             beam_radius_entry=None, beam_sigma=0.4, length=[20.0, 30.0], pressure=[5.0, 5.0],
-            temperature=[25.0, 25.0], wall_radius=[1.0, 0.5], divergence=[0.0, 0.0],
+            temperature=[25.0, 25.0], wall_radius=[1.0, 0.5], divergence=[10.0, 10.0],
             position_bins=[2, 3], position_substeps=[5, 5],
         ),
         "+y", "entry_position", (1.0, 2.0, 3.0),

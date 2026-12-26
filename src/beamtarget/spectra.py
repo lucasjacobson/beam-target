@@ -98,8 +98,7 @@ class Spectra:
         Without energy straggling or scattering there is one energy per internal bin, and the rows are the output
         position bins. With either, there is one per output position bin and energy cell of the
         beam (see straggling.Occupancy). The spread of the beam's direction (scattering, and
-        the divergence div of a uniform beam, whose directions fill a disc of radius div:
-        a variance of div^2/4) differs between them. Each is shared between two of a set of
+        the divergence, see direction_variance_mids) differs between them. Each is shared between two of a set of
         amounts of scattering (linearly), each with its own row, and finish spreads the
         emission angles (see straggling.DirectionSpread).
         """
@@ -125,7 +124,7 @@ class Spectra:
         key, place = np.unique(output_rows[k] * cells + m, return_inverse=True)
         weight = np.bincount(place, weight, minlength=len(key))
         row, cell = key // cells, key % cells
-        divergence = self.divergence_mids[self.out_grid_inds[:-1]]
+        direction_variance = self.direction_variance_mids[self.out_grid_inds[:-1]]
         scattering = occupancy.scattering[cell]
 
         # The amounts of scattering (chi_c^2): 0, then growing by the square of
@@ -152,7 +151,7 @@ class Spectra:
         index, coef, node = index[used], coef[used], node[used]
         pairs, rows = np.unique(row[index] * n + node, return_inverse=True)
         directions = DirectionSpread(self.angle_grid_out) if n > 1 else None
-        tilts, tilt = np.unique(divergence[pairs // n] ** 2 / 4, return_inverse=True)
+        tilts, tilt = np.unique(direction_variance[pairs // n], return_inverse=True)
 
         def finish(spectra, sigma):
             out = np.zeros((self.position_bins_total, *spectra.shape[1:]))

@@ -1,6 +1,6 @@
 # TODO
 
-Open items as of 25 December 2026. The most useful items come first in each list.
+Open items as of 26 December 2026. The most useful items come first in each list.
 What the code leaves out on purpose is described under
 [Assumptions and limitations](README.md#assumptions-and-limitations).
 
@@ -16,8 +16,6 @@ What the code leaves out on purpose is described under
       axis. The directions are spread by it now, but not in step. An SDEF card and OpenMC's
       independent sources cannot tie a direction to a radius, so this needs a compiled source or a
       particle file.
-- [ ] Allow beams that are not flat (Gaussian and wobbled, `beam_sigma`) to have a divergence. Now
-      only scattering widens them, and a divergence is an error.
 - [ ] Find a source of fission neutrons for the beams and actinides whose evaluations leave them out,
       such as deuterons on uranium. The code only warns now.
 

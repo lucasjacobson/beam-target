@@ -164,7 +164,7 @@ REGION_SETTINGS = {
     "pressure": (PRESSURE, ""),  # Gas pressure, with temperature
     "temperature": (TEMPERATURE, ""),  # Gas temperature, with pressure
     "density": (DENSITY, ""),  # Gas density, instead of pressure and temperature
-    "divergence": (DIVERGENCE, 0.0),  # Beam divergence (growth in radius per unit length)
+    "divergence": (DIVERGENCE, 0.0),  # Growth in beam radius (or beam_sigma) per length
     # Steps the beam is followed in across each position bin (the internal mesh)
     "position_substeps": (int, POSITION_SUBSTEPS),
 }

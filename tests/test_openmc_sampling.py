@@ -127,7 +127,7 @@ def sampled(request, h5_path, mixed_source, tmp_path_factory):
 
 @pytest.mark.parametrize("wobble", [None, 0.3])
 def test_gaussian_beam(tmp_path, wobble):
-    """A Gaussian beam, wobbled or not, cut off by its walls, the second narrower: within
+    """A diverging Gaussian beam, wobbled or not, cut off by its walls, the second narrower: within
     each position bin, the radius follows the profile cut off at that bin's edge, and the
     axial profile follows the source."""
     from conftest import make_source
@@ -135,7 +135,7 @@ def test_gaussian_beam(tmp_path, wobble):
     s = make_source(
         beam_radius_entry=None, beam_sigma=0.4, beam_wobble_radius=wobble, length=[20.0, 30.0],
         pressure=[5.0, 5.0], temperature=[25.0, 25.0], wall_radius=[1.0, 0.5],
-        divergence=[0.0, 0.0], position_bins=[2, 3], position_substeps=[5, 5],
+        divergence=[10.0, 10.0], position_bins=[2, 3], position_substeps=[5, 5],
     )  # fmt: skip
     path = tmp_path / "source.h5"
     s.write_hdf5(path, direction="+y", entry_position=[1.0, 2.0, 3.0])
@@ -148,11 +148,11 @@ def test_gaussian_beam(tmp_path, wobble):
     axial = sum(np.sum(s.neutrons[rxn], (1, 2)) for rxn in s.reactions)
     assert_counts_match(counts, axial, "gaussian: axial profile")
     i = np.searchsorted(s.x_grid_out, along, side="right") - 1
-    g = s.beam_radial_cdf
-    for k, R in enumerate(s.radius_mids_out):
+    for k, (R, sigma) in enumerate(zip(s.radius_mids_out, s.sigma_mids_out, strict=True)):
         in_bin = rho[i == k]
         assert np.all(in_bin <= R * (1 + 1e-9)), f"gaussian: outside the edge, bin {k}"
-        assert_mean_matches(g(in_bin) / g(R), 0.5, 1 / 12, f"gaussian: radius, bin {k}")
+        within = s.beam_radial_cdf(np.append(in_bin, R), sigma)
+        assert_mean_matches(within[:-1] / within[-1], 0.5, 1 / 12, f"gaussian: radius, bin {k}")
 
 
 def _bins(s, sampled):

@@ -191,7 +191,8 @@ class Region:
             temperature nor density has its density calculated.
         wall_radius: Radius of the wall around the region [cm]; the part of the beam outside
             it is scraped off. None (default): no wall, so the beam is not scraped here.
-        divergence: Beam divergence in the region (growth in radius per unit length) [rad].
+        divergence: Beam divergence in the region (growth in radius per unit length, or in the
+            standard deviation for a Gaussian beam) [rad].
         position_bins: Number of position bins of the output mesh.
         position_substeps: Number of steps the beam is followed in across each output
             position bin (the internal mesh); default POSITION_SUBSTEPS.

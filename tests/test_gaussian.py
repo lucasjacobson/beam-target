@@ -111,7 +111,6 @@ def test_outputs(tmp_path):
 @pytest.mark.parametrize(
     "overrides, message",
     [
-        (dict(divergence=[30.0]), "a Gaussian beam .* cannot diverge"),
         (dict(beam_sigma=0.0), "beam_sigma must be positive"),
         (dict(beam_radius_entry=0.2), "give one of beam_radius_entry .* and beam_sigma"),
         (dict(beam_sigma=None), "give one of beam_radius_entry .* and beam_sigma"),
@@ -133,6 +132,66 @@ def test_input_file(tmp_path):
     path.write_text(text + '\n[cases.a]\nbeam_radius_entry = "2 mm"\n')
     source = load_input(path)["a"]["source"]  # The case's own setting wins over [defaults]
     assert source["beam_radius_entry"] == pytest.approx(0.2) and source["beam_sigma"] is None
+
+
+# --- Divergence ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        dict(wall_radius=[2.0, 2.0, 1.0]),
+        dict(wall_radius=[2.0, 0.5, 3.0]),  # The beam spreads again past the aperture
+        dict(wall_radius=[2.0, 1.5, 1.2], beam_wobble_radius=0.5),
+        dict(wall_radius=[None] * 3, beam_wobble_radius=0.0, beam_max_radius=0.9),
+    ],
+    ids=["one wall", "aperture", "wobbled", "maximum radius"],
+)
+def test_divergence_matches_single_particles(overrides):
+    """A diverging Gaussian beam against particles that move in straight lines, each at an angle
+    in step with its distance from the center of the beam, 1 sigma of it at the divergence."""
+    s = gaussian(
+        length=[10.0, 10.0, 30.0], pressure=[5.0] * 3, temperature=[25.0] * 3,
+        divergence=[20.0] * 3, position_bins=[5] * 3, position_substeps=[10] * 3,
+        energy_straggling=False, scattering=False, **overrides,
+    )  # fmt: skip
+    growth = 0.02 * s.x_grid
+    np.testing.assert_allclose(s.sigma_grid, SIGMA + growth, rtol=1e-12)
+    wobble = overrides.get("beam_wobble_radius", 0.0)
+    offset = np.random.default_rng(1).normal(scale=SIGMA, size=(400_000, 2))
+    center = np.array([wobble, 0.0])
+    entry = np.linalg.norm(center + offset, axis=1)
+    offset = offset[entry < overrides.get("beam_max_radius", np.inf)]
+    alive = np.ones(len(offset), dtype=bool)
+    for grown, wall in zip(growth[1:], s.wall_grid[1:], strict=True):
+        r = np.linalg.norm(center + offset * (1 + grown / SIGMA), axis=1)
+        alive &= r < wall
+    assert 1 - s.scrape_grid[-1] == pytest.approx(alive.mean(), abs=0.004)
+    assert s.radius_grid[-1] >= r[alive].max() * 0.99
+    radius, f = gaussian_radial_table(s.sigma_grid[-1], s.radius_grid[-1], wobble, 20000)
+    rms = np.sqrt(np.sum(f * radius**2) / np.sum(f))
+    assert rms == pytest.approx(np.sqrt(np.mean(r[alive] ** 2)), rel=0.01)
+
+
+def test_divergence_is_one_sigma_of_the_directions():
+    """The divergence of a Gaussian beam is 1 sigma in each plane; of a uniform one, its edge."""
+    kw = dict(energy_straggling=True, scattering=True, wall_radius=[50.0])
+    g = [gaussian(divergence=[d], **kw).beam_angle_sigma_out for d in (0.0, 100.0)]
+    assert np.sqrt(g[1] ** 2 - g[0] ** 2) == pytest.approx(0.1, rel=1e-6)
+    # So a uniform beam that diverges twice as much has the same directions
+    u = make_source(divergence=[200.0], **kw).beam_angle_sigma_out
+    np.testing.assert_allclose(u, g[1], rtol=1e-9)
+
+
+def test_scattered_beam_is_not_cut_again_past_an_aperture():
+    """Past a narrow wall, in one it cannot reach, scattering spreads the beam but loses none."""
+    s = gaussian(
+        length=[10.0, 10.0, 30.0], pressure=[5.0] * 3, temperature=[25.0] * 3,
+        divergence=[0.0] * 3, position_bins=[5] * 3, position_substeps=[10] * 3,
+        wall_radius=[2.0, 0.5, 50.0], energy_straggling=True, scattering=True,
+    )  # fmt: skip
+    assert s.scrape_grid[-1] == pytest.approx(s.scrape_grid[200 // 2], rel=1e-9)
+    assert s.radius_grid[-1] > 0.5
 
 
 # --- Wobbled beams and a maximum radius -------------------------------------------------------
