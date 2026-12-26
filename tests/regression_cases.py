@@ -129,6 +129,7 @@ def run_case(name, directory):
         beam_radius_entry=0.1,
         angle_bin_width=10.0,
         energy_bin_width=energy_bin_width * MEV,
+        straggling=False,
         beam=beam,
         nuclear_data=libraries,
     )

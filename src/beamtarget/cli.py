@@ -118,8 +118,8 @@ OPTIONAL_CASE_SETTINGS = {
     "beam_wobble_radius": None,
     "beam_max_radius": None,
     "stopping_power": "icru49",  # Stopping-power set, see STOPPING_POWERS
-    # Whether to include the spread of the beam's energy and direction (see straggling.py)
-    "straggling": False,
+    # Whether the beam spreads in energy, direction, and width as it slows down (straggling.py)
+    "straggling": True,
     # Whether to calculate the rates at which nuclides are made in the target (isotopes.py)
     "isotopes": False,
     # With isotopes, TIME values: how long the beam is on, to calculate the activity at its end

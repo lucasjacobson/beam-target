@@ -312,6 +312,24 @@ def test_reference_results(T_frac, stopping_power):
     assert source.neutron_scrape_fraction == pytest.approx(scrape, rel=1e-8)
 
 
+# The same for a 50/50 mix with straggling, the default for users: yields, scraped fraction, and
+# the beam's energy [keV] and angle [rad] spread (1 sigma) in the last position bin
+STRAGGLED_REFERENCE = {
+    "srim": (1.7750702577e10, 7.5836367541e11, 2.5226606378e-01, 3.4425089896, 1.9016105407e-02),
+    "icru49": (1.7680508718e10, 7.6465270131e11, 2.5384238937e-01, 3.5008333677, 1.9061689713e-02),
+}
+
+
+@pytest.mark.parametrize("stopping_power", STRAGGLED_REFERENCE)
+def test_reference_results_with_straggling(stopping_power):
+    s = make_source(T_frac=0.5, stopping_power=stopping_power, straggling=True)
+    results = (
+        s.yields["DD"], s.yields["DT"], s.neutron_scrape_fraction,
+        s.beam_energy_sigma_out[-1] / KEV, s.beam_angle_sigma_out[-1],
+    )  # fmt: skip
+    assert results == pytest.approx(STRAGGLED_REFERENCE[stopping_power], rel=1e-7)
+
+
 # --- Input checks ------------------------------------------------------------------------------
 
 
@@ -424,12 +442,16 @@ def test_valid_edge_inputs_accepted(overrides):
 
 
 @pytest.mark.parametrize(
-    "overrides", [dict(beam_energy_entry=1.0), dict(beam_energy_entry=5.0, T_frac=1.0)]
+    "overrides",
+    [dict(beam_energy_entry=e) for e in (0.5, 1.0, 1.001)]
+    + [dict(beam_energy_entry=5.0, T_frac=1.0)],
 )
-def test_no_neutrons_rejected(overrides):
-    """A beam below the cross-section data (1.8 keV DD, 10 keV DT) gives a clear error."""
+@pytest.mark.parametrize("straggling", [False, True])
+def test_no_neutrons_rejected(overrides, straggling):
+    """A beam below the cross-section data (1.8 keV DD, 10 keV DT), or even below the stopping
+    powers (1 keV), gives a clear error."""
     with pytest.raises(ValueError, match="no neutrons are produced"):
-        make_source(**overrides)
+        make_source(**overrides, straggling=straggling)
 
 
 def test_multiple_regions():

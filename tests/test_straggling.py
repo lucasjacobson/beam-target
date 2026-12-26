@@ -240,7 +240,7 @@ angle_bin_width = "10 deg"
 energy_bin_width = "10 keV"
 """
     path = tmp_path / "in.toml"
-    for extra, expected in (("", False), ("straggling = true\n", True)):
+    for extra, expected in (("", True), ("straggling = false\n", False)):
         path.write_text(text + extra)
         assert load_input(path)["a"]["source"]["straggling"] is expected
     path.write_text(text + 'straggling = "yes"\n')

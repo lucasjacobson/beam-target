@@ -68,6 +68,7 @@ SMALL_CASE = dict(
     position_substeps=[4],
     angle_bin_width=10.0,
     energy_bin_width=0.01,
+    straggling=False,  # Most tests compare with exact results for a beam that does not spread
 )
 
 # Region settings: one value per region (a scalar applies to every region)

@@ -118,7 +118,7 @@ EXAMPLE_CASES = [
     "DT50_gaussian",
     "DT50_wobbled",
     "DT50_srim",
-    "DT50_straggling",
+    "DT50_no_straggling",
     "p_Li_isotopes",
     "DT50_beam_stops",
     "DT50_find_length",
@@ -175,10 +175,10 @@ def test_example_cases_show_their_features(example_sources):
     assert s["p_Be_photons"].reactions_present() == ["p9Be_xg"]
     assert list(s["p_Be_photons"].beam_energy_grid) == list(s["p_Be_thick"].beam_energy_grid)
     assert s["DT50_srim"].stopping_power == "srim"
-    assert s["DT50_straggling"].straggling and not s["DT50"].straggling
+    assert s["DT50"].straggling and not s["DT50_no_straggling"].straggling
     # The scattered beam reaches the wall, late in the chamber
-    assert 0.94 < s["DT50_straggling"].yield_total / s["DT50"].yield_total < 0.97
-    assert 3.3 * KEV < s["DT50_straggling"].beam_energy_sigma_out.max() < 3.7 * KEV
+    assert 0.94 < s["DT50"].yield_total / s["DT50_no_straggling"].yield_total < 0.97
+    assert 3.3 * KEV < s["DT50"].beam_energy_sigma_out.max() < 3.7 * KEV
     assert list(s["p_Li_isotopes"].isotope_rates) == [(4, 7, 0)]
     assert s["DT50_beam_stops"].beam_energy_grid[-1] == 0
     assert s["DT50_beam_stops"].backstop_power == 0
@@ -189,9 +189,11 @@ def test_example_cases_show_their_features(example_sources):
     assert s["DT50_find_current"].beam_current_calculated
     assert s["DT50_find_current"].yield_total == pytest.approx(1e13, rel=1e-9)
     assert s["DT50_upstream"].num_regions == 3
-    # The aperture scrapes more of the beam than the chamber wall alone
-    assert s["DT50_aperture"].current_grid[-1] < s["DT50"].current_grid[-1]
-    assert s["DT50_isotropic"].wall_power == 0
+    # The aperture scrapes more of the beam than the chamber wall alone, and earlier
+    assert s["DT50_aperture"].wall_power > 2 * s["DT50"].wall_power
+    assert s["DT50_aperture"].yield_total < 0.8 * s["DT50"].yield_total
+    # No divergence: only scattering takes a little of the beam to the wall
+    assert 0 < s["DT50_isotropic"].wall_power < 0.2 * s["DT50"].wall_power
     assert s["DT50_isotropic"].num_angle_bins_out == 1
     for name in ["DT50", "DT50_upstream", "DT50_isotropic"]:
         assert s[name].calculated == "beam_energy_backstop"

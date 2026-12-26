@@ -204,9 +204,9 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             "neutron" (default), "photon", "proton", "deuteron", "triton", "helion", or
             "alpha". All but neutrons need evaluated data (nuclear_data). yield_total and
             energy_bin_width are then this particle's.
-        straggling: Whether to include the straggling of the beam's energy and direction, and
-            the directions its divergence gives it (see straggling.py). False (default) gives
-            every beam particle the mean energy at each depth, moving along the axis.
+        straggling: Whether the beam spreads in energy, direction, and width as it slows down,
+            with the directions its divergence gives it (see straggling.py). True by default.
+            False gives every beam particle the mean energy at each depth, moving along the axis.
         isotopes: Whether to calculate the rate at which each nuclide is made in the target
             (see calculate_isotopes). False by default.
         irradiation_time: With isotopes, how long the beam is on [s], at a constant current, to
@@ -238,7 +238,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         beam_wobble_radius=None,
         beam_max_radius=None,
         particle="neutron",
-        straggling=False,
+        straggling=True,
         isotopes=False,
         irradiation_time=None,
         cooling_times=(),
@@ -784,6 +784,8 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         self.mean_energy_grid = self.beam_energy_grid
         if not self.straggling:
             return
+        if self.beam_energy_entry <= max(E[0] for E, _ in self.stopping_per_region):
+            return  # Stopped as it enters, below the stopping-power table: nothing to spread
         occupancy = self.occupancy = Occupancy(
             self.beam,
             self.materials,
@@ -810,6 +812,8 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         self.mean_energy_grid = np.maximum(
             self.beam_energy_entry - np.concatenate(([0.0], np.cumsum(lost))), 0.0
         )
+        # All stopped: what is left is rounding
+        self.mean_energy_grid[self.mean_energy_grid < 1e-9 * self.beam_energy_entry] = 0.0
 
         rows = self._output_position_index()[k]
         energy = occupancy.energy[m]

@@ -157,8 +157,9 @@ def test_cross_section_replaces_one_nuclide(molybdenum, library, tc99m_file):
     old, new = molybdenum.isotope_rates, source.isotope_rates
     assert new[43, 99, 1].sum() > 1.05 * old[43, 99, 1].sum()
     total = [rates[43, 99, 0] + rates[43, 99, 1] for rates in (old, new)]
-    # Just above the threshold (from bin 12) the table's 99mTc is more than all the 99Tc
-    np.testing.assert_allclose(total[1][:12], total[0][:12], rtol=1e-9)
+    # Just above the threshold (from bin 12, and for a few protons with less energy than most
+    # already in bin 11) the table's 99mTc is more than all the 99Tc
+    np.testing.assert_allclose(total[1][:11], total[0][:11], rtol=1e-9)
     assert old.keys() == new.keys()
     for nuclide in old:
         if nuclide[:2] != (43, 99):

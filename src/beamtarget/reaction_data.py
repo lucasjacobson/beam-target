@@ -667,8 +667,9 @@ class ReactionData:
                 text = f"{name} from {os.path.basename(path)}"
                 known = self.isotope_data.get(za)
                 self.isotope_data[za] = f"{known}; {text}" if known else text
+                below = np.where(E < energies[0], 1.0, 0.0)
                 if values[0] > TABLE_START_WARNING * values.max() and np.any(
-                    (E > 0) & (E < energies[0]) & (density > 0)
+                    per_bin(below, density) > 0
                 ):
                     messages.append(
                         f"isotopes: the cross sections of {name} from {atom_name(*za)} "

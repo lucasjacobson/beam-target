@@ -13,9 +13,11 @@ What the code leaves out on purpose is described under
 ## Features
 
 - [ ] Tilt the particles' directions with the beam's divergence, in step with their distance from the
-      axis. By default it only grows the beam radius; `straggling = true` spreads the directions, but
-      not in step. An SDEF card and OpenMC's independent sources cannot tie a direction to a radius,
-      so this needs a compiled source or a particle file.
+      axis. The directions are spread by it now, but not in step. An SDEF card and OpenMC's
+      independent sources cannot tie a direction to a radius, so this needs a compiled source or a
+      particle file.
+- [ ] Allow beams that are not flat (Gaussian and wobbled, `beam_sigma`) to have a divergence. Now
+      only scattering widens them, and a divergence is an error.
 - [ ] Find a source of fission neutrons for the beams and actinides whose evaluations leave them out,
       such as deuterons on uranium. The code only warns now.
 
@@ -30,11 +32,6 @@ Features:
 
 - [ ] Broaden photon lines in lumped (MT=5) and breakup channels, where the evaluation doesn't say
       which nucleus emits. These lines are only shifted now, except the 3.56 MeV line of p + ⁹Be.
-
-## Straggling
-
-- [ ] Decide whether straggling should be on by default. That would change the pinned reference
-      results, and the yields of long gas targets by several percent, as the beam gets wider.
 
 ## Isotope production
 
