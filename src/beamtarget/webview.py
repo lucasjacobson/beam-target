@@ -18,7 +18,7 @@ import h5py
 import numpy as np
 
 from .nuclear import PARTICLES
-from .plots import ALL_REACTIONS, SURFACE_HEIGHT_DECIMALS
+from .plots import ALL_REACTIONS
 from .view import read_surfaces
 
 TEMPLATE = Path(__file__).with_name("web") / "surface.html"
@@ -80,9 +80,7 @@ def surface_page(path, reactions=None, energy=None):
         label, _, rest = title.partition(f" {particle.name} energy against emission angle (")
         name = rest.rstrip(")") or name
         top = float(np.max(density))
-        heights = (
-            np.round(density / top, SURFACE_HEIGHT_DECIMALS) if top > 0 else np.zeros_like(density)
-        )
+        heights = density / top if top > 0 else np.zeros_like(density)
         entries.append(
             {
                 "key": "all" if label == ALL_REACTIONS[1] else _label_text(label),
@@ -92,7 +90,8 @@ def surface_page(path, reactions=None, energy=None):
                 "energies": [float(f"{e:.8g}") for e in energies],
                 "unit": unit,
                 "max": top,
-                "heights": heights.ravel().tolist(),  # (angle, energy), row-major
+                # (angle, energy), row-major. To 5 digits, not decimals: no bin rounds to zero
+                "heights": [float(f"{h:.5g}") for h in heights.ravel()],
             }
         )
     maps = {}

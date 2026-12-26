@@ -20,8 +20,8 @@ from .plots import ALL_REACTIONS, _plot_label, sum_on_common_grid, surface_densi
 def read_surfaces(path, reactions=None, energy=None):
     """Return [(title, angles, energies, density, unit)] for the reactions in a source.h5 (all,
     or those named), for the web page (see webview.py), with the particle energies in the file's unit;
-    energy = (low, high), in that unit, keeps only that range (by default, the energies where the
-    surface is drawn: see plots.surface_density). "all" names the sum over the
+    energy = (low, high), in that unit, keeps only that range (by default, without the ends that hold
+    almost nothing: see plots.surface_density). "all" names the sum over the
     reactions, which comes last by default when there are several."""
     with h5py.File(path, "r") as f:
         name = f.attrs.get("name", path)

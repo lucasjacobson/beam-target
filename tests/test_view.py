@@ -28,8 +28,8 @@ def test_read_surfaces(source_h5):
 
 
 def test_energies_end_where_the_surface_does():
-    """A weak tail does not stretch the energy axis: it ends one cell past the last height that
-    does not round to zero, and the cells kept are not averaged as if the tail were there."""
+    """A weak tail does not stretch the energy axis: it ends one cell past the last height above
+    SURFACE_TRIM."""
     angles, energies = np.linspace(0, 180, 5), np.linspace(0, 100, 1001)
     neutrons = np.full((1, 4, 1000), 1e-7)
     neutrons[0, :, 30:35] = 1.0
@@ -42,6 +42,16 @@ def test_energies_end_where_the_surface_does():
     # At the end of the mesh there is no cell more to keep
     _, kept, _ = plots.surface_density(angles, energies[:36], neutrons[:, :, :35])
     assert kept[-1] == pytest.approx(3.45)
+
+
+def test_surface_keeps_every_bin():
+    """No bins are averaged together, however fine they are: a peak one bin wide stays so."""
+    angles, energies = np.linspace(0, 180, 5), np.linspace(0, 10, 2001)
+    neutrons = np.ones((1, 4, 2000))
+    neutrons[0, :, 700] = 50.0
+    _, kept, density = plots.surface_density(angles, energies, neutrons)
+    assert kept == pytest.approx((energies[:-1] + energies[1:]) / 2)
+    assert density[:, 700] == pytest.approx(50 * density[:, 699])
 
 
 def test_unknown_reaction_or_empty_range(source_h5):
@@ -69,6 +79,21 @@ def test_web_page(source_h5, tmp_path):
     for r in data["reactions"]:
         assert len(r["heights"]) == len(r["angles"]) * len(r["energies"])
         assert max(r["heights"]) == 1.0 and r["unit"] == "MeV"
+
+
+def test_web_page_draws_every_nonzero_bin(source_h5, monkeypatch):
+    """However low a height is, the page does not round it to zero, which would not be drawn."""
+    import json
+    import re
+
+    from beamtarget import webview
+
+    density = np.array([[1.0, 1e-9], [3.3333333e-25, 0.0]])
+    surface = ("DT neutron energy against emission angle (x)", [45, 135], [1, 2], density, "MeV")
+    monkeypatch.setattr(webview, "read_surfaces", lambda *args: [surface])
+    text = webview.surface_page(source_h5)
+    data = json.loads(re.search(r'id="surface-data"[^>]*>(.*?)</script>', text, re.S).group(1))
+    assert data["reactions"][0]["heights"] == [1.0, 1e-9, 3.3333e-25, 0.0]
 
 
 def test_web_page_needs_no_internet(source_h5):

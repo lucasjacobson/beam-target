@@ -87,6 +87,7 @@
   <div class="label">Shape</div>
   <div class="row"><span>Vertical scale</span><input id="vscale" type="range" min="0.2" max="2" step="0.05"><output id="vscale-out"></output></div>
   <div class="row"><label><input id="floor" type="checkbox" checked> Floor and grid</label></div>
+  <div class="row"><label><input id="drape" type="checkbox" checked> Gridlines on the surface</label></div>
 
   <div class="buttons"><button id="reset">Reset view</button><button id="save">Save PNG</button></div>
   <div class="hint">Drag to turn, right-drag to move, scroll to zoom. Point at the surface to read a value.</div>
@@ -172,7 +173,8 @@ function drawColorbar(name) {
 
 // ----- Surface --------------------------------------------------------------------------------
 const material = new THREE.MeshPhongMaterial({ side: THREE.DoubleSide, shininess: 18 });
-let surface = null, current = null;
+const drapeMaterial = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 });
+let surface = null, drape = null, current = null;
 const box = new THREE.Group();
 scene.add(box);
 
@@ -201,6 +203,35 @@ function buildSurface(r) {
   return geometry;
 }
 
+// The gridlines at the ticks of the angle and energy axes, along the surface. Each is split where
+// it crosses the edges of the surface's triangles, so it lies in them; empty cells have none.
+function buildDrape(r) {
+  const nA = r.angles.length, nE = r.energies.length, points = [];
+  const cellOf = (values, v) => {  // The cell that holds v, and how far across it v is
+    const i = values.findIndex(x => x > v) - 1;
+    return i < 0 ? null : [i, (v - values[i]) / (values[i + 1] - values[i])];
+  };
+  // The segments across a cell, between places (s, t) in it (fractions along angle and energy)
+  const cross = (i, j, places) => {
+    const k = i * nE + j, a = r.heights[k], b = r.heights[k + 1], c = r.heights[k + nE], d = r.heights[k + nE + 1];
+    if (a + b + c + d === 0) return;
+    const at = ([s, t]) => [
+      xOf(r.angles[i] + s * (r.angles[i + 1] - r.angles[i])),
+      BOX.y * (s + t <= 1 ? a + s * (c - a) + t * (b - a) : d + (1 - s) * (b - d) + (1 - t) * (c - d)),
+      zOf(r.energies[j] + t * (r.energies[j + 1] - r.energies[j]), r)];
+    for (let n = 0; n + 1 < places.length; n++) points.push(...at(places[n]), ...at(places[n + 1]));
+  };
+  for (const angle of ANGLE_TICKS) {
+    const cell = cellOf(r.angles, angle);
+    if (cell) for (let j = 0; j + 1 < nE; j++) cross(cell[0], j, [[cell[1], 0], [cell[1], 1 - cell[1]], [cell[1], 1]]);
+  }
+  for (const energy of energyTicks(r)) {
+    const cell = cellOf(r.energies, energy);
+    if (cell) for (let i = 0; i + 1 < nA; i++) cross(i, cell[0], [[0, cell[1]], [1 - cell[1], cell[1]], [1, cell[1]]]);
+  }
+  return new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+}
+
 // ----- Box, grid, and labels ------------------------------------------------------------------
 function niceTicks(lo, hi, count) {
   const raw = (hi - lo) / count, mag = Math.pow(10, Math.floor(Math.log10(raw)));
@@ -209,6 +240,8 @@ function niceTicks(lo, hi, count) {
   for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9 * step; v += step) ticks.push(+v.toPrecision(12));
   return ticks;
 }
+const ANGLE_TICKS = [0, 30, 60, 90, 120, 150, 180];
+function energyTicks(r) { return niceTicks(r.e0, r.e1, 7).filter(e => e >= r.e0 && e <= r.e1); }
 function label(text, cls, position) {
   const div = document.createElement("div");
   div.className = cls;
@@ -228,31 +261,31 @@ function buildBox(r, vscale) {
   const top = BOX.y * vscale, x0 = -BOX.x / 2, x1 = BOX.x / 2, z0 = -BOX.z / 2, z1 = BOX.z / 2;
   const lines = [];
   const seg = (a, b) => lines.push(...a, ...b);
-  const angleTicks = [0, 30, 60, 90, 120, 150, 180];
-  const energyTicks = niceTicks(r.e0, r.e1, 7).filter(e => e >= r.e0 && e <= r.e1);
   const valueTicks = niceTicks(0, r.max, 5).filter(v => v <= r.max);
-  for (const a of angleTicks) { seg([xOf(a), 0, z0], [xOf(a), 0, z1]); seg([xOf(a), 0, z0], [xOf(a), top, z0]); }
-  for (const e of energyTicks) { seg([x0, 0, zOf(e, r)], [x1, 0, zOf(e, r)]); seg([x0, 0, zOf(e, r)], [x0, top, zOf(e, r)]); }
+  for (const a of ANGLE_TICKS) { seg([xOf(a), 0, z0], [xOf(a), 0, z1]); seg([xOf(a), 0, z0], [xOf(a), top, z0]); }
+  for (const e of energyTicks(r)) { seg([x0, 0, zOf(e, r)], [x1, 0, zOf(e, r)]); seg([x0, 0, zOf(e, r)], [x0, top, zOf(e, r)]); }
   for (const v of valueTicks) { const y = top * v / r.max; seg([x0, y, z0], [x1, y, z0]); seg([x0, y, z0], [x0, y, z1]); }
   const grid = new THREE.LineSegments(
     new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(lines, 3)),
     new THREE.LineBasicMaterial({ color: 0xcccccc }));
+  // Just below height 0, so that the surface hides the lines wherever it is drawn, however low
+  grid.position.y = -0.006;
   // The floor: a pale, unlit base (lit, it came out as gray as the grid lines, which then
   // showed only in shadow), and over it a translucent layer that shows the surface's shadow
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(BOX.x, BOX.z), new THREE.MeshBasicMaterial({ color: 0xfafafa }));
   floor.rotation.x = -Math.PI / 2;
-  floor.position.y = -0.002;
+  floor.position.y = -0.010;
   const shade = new THREE.Mesh(new THREE.PlaneGeometry(BOX.x, BOX.z), new THREE.ShadowMaterial({ opacity: 0.12 }));
   shade.rotation.x = -Math.PI / 2;
-  shade.position.y = -0.001;
+  shade.position.y = -0.008;
   shade.receiveShadow = true;
   const walls = new THREE.Group();
   walls.add(floor, shade, grid);
   walls.visible = document.getElementById("floor").checked;
   box.add(walls);
   const edge = 0.18;
-  for (const a of angleTicks) box.add(label(a + "", "tick", new THREE.Vector3(xOf(a), 0, z1 + edge)));
-  for (const e of energyTicks) box.add(label(+e.toPrecision(6) + "", "tick", new THREE.Vector3(x1 + edge, 0, zOf(e, r))));
+  for (const a of ANGLE_TICKS) box.add(label(a + "", "tick", new THREE.Vector3(xOf(a), 0, z1 + edge)));
+  for (const e of energyTicks(r)) box.add(label(+e.toPrecision(6) + "", "tick", new THREE.Vector3(x1 + edge, 0, zOf(e, r))));
   // (No label at 0: the floor marks it, and the first energy label is there)
   for (const v of valueTicks.filter(v => v > 0)) box.add(label(formatValue(v), "tick", new THREE.Vector3(x1 + edge, top * v / r.max, z0)));
   box.add(label("Emission angle [degrees]", "axis", new THREE.Vector3(0, 0, z1 + 0.6)));
@@ -275,7 +308,9 @@ function setReaction(i) {
   if (surface) { scene.remove(surface); surface.geometry.dispose(); }
   surface = new THREE.Mesh(buildSurface(current), material);
   surface.castShadow = surface.receiveShadow = true;
-  scene.add(surface);
+  if (drape) { scene.remove(drape); drape.geometry.dispose(); }
+  drape = new THREE.LineSegments(buildDrape(current), drapeMaterial);
+  scene.add(surface, drape);
   update();
 }
 
@@ -291,11 +326,12 @@ function update() {
   ambient.intensity = Math.PI * amb;
   material.specular.setScalar(gloss * 0.6);
   sun.castShadow = document.getElementById("shadows").checked;
-  surface.scale.y = vscale;
+  surface.scale.y = drape.scale.y = vscale;
+  drape.visible = document.getElementById("drape").checked;
   buildBox(current, vscale);
 }
 inputs.forEach(input => input.addEventListener("input", update));
-["shadows", "floor"].forEach(id => document.getElementById(id).addEventListener("change", update));
+["shadows", "floor", "drape"].forEach(id => document.getElementById(id).addEventListener("change", update));
 reactionSelect.addEventListener("change", () => setReaction(+reactionSelect.value));
 function setColormap(name) {
   if (material.map) material.map.dispose();
@@ -372,6 +408,8 @@ new ResizeObserver(resize).observe(view);
 resize();
 renderer.setAnimationLoop(() => {
   controls.update();
+  // The gridlines on the surface: a little toward the camera, so that it does not half hide them
+  drape.position.subVectors(camera.position, controls.target).setLength(0.01);
   renderer.render(scene, camera);
   labels.render(scene, camera);
 });
