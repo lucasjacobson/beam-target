@@ -26,7 +26,6 @@ from .parallel import set_parallel
 from .sdef import SDEF_DIRECTIONS, TooManyDistributions
 from .slowing import STOPPING_POWERS
 from .source import BeamTarget
-from .straggling import is_mode
 from .units import DEFAULT_UNITS, from_internal, parse, to_internal, units_of
 from .units import example as example_of
 from .version import CODE_URL, get_code_version
@@ -119,9 +118,10 @@ OPTIONAL_CASE_SETTINGS = {
     "beam_wobble_radius": None,
     "beam_max_radius": None,
     "stopping_power": "icru49",  # Stopping-power set, see STOPPING_POWERS
-    # Whether the beam spreads in energy, direction, and width as it slows down: true, false,
-    # "energy" (only that), or "scattering" (only direction and width), see straggling.py
-    "straggling": True,
+    # Whether the beam's energy spreads as it slows down, and whether multiple scattering spreads
+    # its direction and widens it, see straggling.py
+    "energy_straggling": True,
+    "scattering": True,
     # Whether to calculate the rates at which nuclides are made in the target (isotopes.py)
     "isotopes": False,
     # With isotopes, TIME values: how long the beam is on, to calculate the activity at its end
@@ -559,12 +559,7 @@ def load_input(path):
                 f"{where}: stopping_power must be one of {', '.join(STOPPING_POWERS)}, "
                 f"got {s['stopping_power']!r}"
             )
-        if not is_mode(s["straggling"]):
-            raise InputError(
-                f'{where}: straggling must be true, false, "energy", or "scattering", '
-                f"got {s['straggling']!r}"
-            )
-        for key in ("isotopes", "mcnp_correlated"):
+        for key in ("energy_straggling", "scattering", "isotopes", "mcnp_correlated"):
             _check_type(where, key, s[key], bool)
         irradiation = None
         if s["irradiation_time"] is not None:
@@ -611,7 +606,8 @@ def load_input(path):
                 "angle_bin_width": float(f"{np.degrees(angle_bin_width):.12g}"),
                 "energy_bin_width": measured["energy_bin_width"],
                 "stopping_power": s["stopping_power"],
-                "straggling": s["straggling"],
+                "energy_straggling": s["energy_straggling"],
+                "scattering": s["scattering"],
                 "isotopes": s["isotopes"],
                 "irradiation_time": irradiation,
                 "cooling_times": cooling,

@@ -47,7 +47,8 @@ def protons(material, energy, length, straggling=True, **kw):
         energy_bin_width=0.1 * MEV,
         beam="proton",
         nuclear_data=["drosg", LIB_BE],
-        straggling=straggling,
+        energy_straggling=straggling,
+        scattering=straggling,
     )
     return BeamTarget(**settings | kw)
 
@@ -55,7 +56,7 @@ def protons(material, energy, length, straggling=True, **kw):
 @pytest.fixture(scope="module")
 def beryllium():
     """18 MeV protons into 2 mm of beryllium, without and with straggling."""
-    return [protons(BE, 18.0, 0.2, straggling=s) for s in (False, True)]
+    return [protons(BE, 18.0, 0.2, energy_straggling=s, scattering=s) for s in (False, True)]
 
 
 def energies_at(source, depth, probabilities):
@@ -119,12 +120,16 @@ def test_scattering_widens_the_beam(wobble):
     """Scattering adds its variance to a uniform beam's and to a Gaussian one's, and the wall
     takes what it spreads that far; a beam's own maximum radius grows with it."""
     gas = dict(divergence=[0.0], wall_radius=50.0)
-    plain, spread = (make_source(straggling=s, **gas) for s in (False, True))
+    plain, spread = (make_source(energy_straggling=s, scattering=s, **gas) for s in (False, True))
     added = spread.occupancy.sideways_variance
     assert added[0] == 0 and np.all(np.diff(added) > 0)
     assert spread.radius_grid**2 == pytest.approx(plain.radius_grid**2 + 4 * added)
     round_beam = gas | dict(
-        beam_radius_entry=None, beam_sigma=0.3, beam_wobble_radius=wobble, straggling=True
+        beam_radius_entry=None,
+        beam_sigma=0.3,
+        beam_wobble_radius=wobble,
+        energy_straggling=True,
+        scattering=True,
     )
     free = make_source(**round_beam, beam_max_radius=1.0)
     assert free.sigma_grid**2 == pytest.approx(0.09 + added)
@@ -168,7 +173,9 @@ def test_yield_and_power_are_kept(beryllium):
         total = source.deposited_power + source.wall_power + source.backstop_power
         assert total == pytest.approx(source.beam_power_entry, rel=1e-9)
     # A target that stops the beam: the last of it stops at different depths
-    plain, spread = (protons(BE, 18.0, 0.4, straggling=s) for s in (False, True))
+    plain, spread = (
+        protons(BE, 18.0, 0.4, energy_straggling=s, scattering=s) for s in (False, True)
+    )
     assert spread.yield_total == pytest.approx(plain.yield_total, rel=1e-3)
     assert spread.backstop_power == pytest.approx(0, abs=1e-6 * spread.beam_power_entry)
 
@@ -204,7 +211,8 @@ def test_direction_diffusion(width):
 def test_divergence_tilts_the_directions():
     """With straggling, a diverging beam's own directions count too: a disc of radius div."""
     plain, wide = (
-        make_source(straggling=True, divergence=[d], wall_radius=50.0) for d in (0.0, 200.0)
+        make_source(energy_straggling=True, scattering=True, divergence=[d], wall_radius=50.0)
+        for d in (0.0, 200.0)
     )
     added = np.sqrt(wide.beam_angle_sigma_out**2 - plain.beam_angle_sigma_out**2)
     assert added == pytest.approx(0.1, rel=1e-6)
@@ -214,7 +222,9 @@ def test_divergence_tilts_the_directions():
 
 
 def test_isotropic_mesh_and_outputs(tmp_path):
-    source = make_source(straggling=True, angle_bin_width=180.0, wall_radius=50.0)
+    source = make_source(
+        energy_straggling=True, scattering=True, angle_bin_width=180.0, wall_radius=50.0
+    )
     assert source.yield_total == pytest.approx(make_source(wall_radius=50.0).yield_total, rel=2e-3)
     assert not channel_warnings(source)
     source.write_hdf5(tmp_path / "source.h5")
@@ -222,8 +232,8 @@ def test_isotropic_mesh_and_outputs(tmp_path):
         assert f["beam_energy_sigma_mids"].shape == (source.position_bins_total,)
         assert f["beam_energy_sigma_mids"].attrs["units"] == "keV"
         assert np.all(np.diff(f["beam_angle_sigma_mids"][()]) > 0)
-        assert f["inputs/straggling"][()]
-    assert "straggling " in source.get_summary()
+        assert f["inputs/energy_straggling"][()] and f["inputs/scattering"][()]
+    assert "energy_straggling " in source.get_summary()
 
 
 def test_setting(tmp_path):
@@ -242,18 +252,19 @@ angle_bin_width = "10 deg"
 energy_bin_width = "10 keV"
 """
     path = tmp_path / "in.toml"
-    for given, expected in (
-        ("", True), ("false", False), ('"energy"', "energy"), ('"scattering"', "scattering"),
-    ):  # fmt: skip
-        path.write_text(text + (f"straggling = {given}\n" if given else ""))
-        assert load_input(path)["a"]["source"]["straggling"] == expected
-    for wrong in ('"yes"', "1", "[true]"):
-        path.write_text(text + f"straggling = {wrong}\n")
-        with pytest.raises(InputError, match='straggling must be true, false, "energy", or'):
-            load_input(path)
-    for wrong in ("yes", 1, [True], None):
-        with pytest.raises(ValueError, match='straggling must be true, false, "energy", or'):
-            make_source(straggling=wrong)
+    keys = ("energy_straggling", "scattering")
+    path.write_text(text)
+    assert [load_input(path)["a"]["source"][k] for k in keys] == [True, True]  # The default
+    for key in keys:
+        path.write_text(text + f"{key} = false\n")
+        assert [load_input(path)["a"]["source"][k] for k in keys] == [k != key for k in keys]
+        for wrong in ('"yes"', "1", "[true]"):
+            path.write_text(text + f"{key} = {wrong}\n")
+            with pytest.raises(InputError, match=f"{key} must be bool"):
+                load_input(path)
+        for wrong in ("yes", 1, [True], None):
+            with pytest.raises(ValueError, match=f"{key} must be true or false"):
+                make_source(**{key: wrong})
 
 
 GASES = dict(
@@ -267,7 +278,8 @@ def test_each_part_of_straggling_alone(divergence):
     """Each part gives its own effects as with both, and none of the other's (two regions)."""
     kw = GASES | dict(divergence=[0.0, divergence], wall_radius=0.6)
     off, energy, scattering, both = (
-        make_source(straggling=s, **kw) for s in (False, "energy", "scattering", True)
+        make_source(energy_straggling=e, scattering=s, **kw)
+        for e, s in ((False, False), (True, False), (False, True), (True, True))
     )
     # Losses to the walls and directions follow the scattering
     assert np.array_equal(energy.scrape_grid, off.scrape_grid)
@@ -289,8 +301,10 @@ def test_each_part_of_straggling_alone(divergence):
 @pytest.mark.parametrize("length", [0.1, 0.4])
 def test_scattering_alone_only_turns_the_neutrons(length):
     """Without a wall near, scattering alone gives as many neutrons in each position and energy bin as
-    no straggling, for a beam that leaves the target and one that stops in it."""
-    off, turned = (protons(BE, 18.0, length, straggling=s) for s in (False, "scattering"))
+    neither part, for a beam that leaves the target and one that stops in it."""
+    off, turned = (
+        protons(BE, 18.0, length, energy_straggling=False, scattering=s) for s in (False, True)
+    )
     (a,), (b,) = off.neutrons.values(), turned.neutrons.values()
     if length == 0.1:  # Where the beam stops, its last step is divided more finely
         np.testing.assert_allclose(b.sum(axis=1), a.sum(axis=1), rtol=1e-9, atol=1e-3)
@@ -298,11 +312,13 @@ def test_scattering_alone_only_turns_the_neutrons(length):
     assert not np.allclose(a, b, rtol=1e-3)
 
 
-@pytest.mark.parametrize("mode", ["energy", "scattering"])
-def test_outputs_name_the_part(mode, tmp_path):
-    source = make_source(straggling=mode)
+@pytest.mark.parametrize("on", ["energy_straggling", "scattering"])
+def test_outputs_name_the_part(on, tmp_path):
+    source = make_source(**{on: True})  # SMALL_CASE turns both off
+    settings = {key: key == on for key in ("energy_straggling", "scattering")}
     source.write_hdf5(tmp_path / "source.h5")
     with h5py.File(tmp_path / "source.h5") as f:
-        assert f["inputs/straggling"].asstr()[()] == mode
+        assert {key: f["inputs"][key][()] for key in settings} == settings
     summary = tomllib.loads(source.get_summary())  # In one of its tables
-    assert [t["straggling"] for t in summary.values() if "straggling" in t] == [mode]
+    (inputs,) = (t for t in summary.values() if "scattering" in t)
+    assert {key: inputs[key] for key in settings} == settings

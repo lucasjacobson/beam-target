@@ -95,8 +95,8 @@ class Spectra:
         with those rows, and the cross section at each energy, into the spectra on the
         output position bins and the mean cross section in each internal bin.
 
-        Without straggling there is one energy per internal bin, and the rows are the output
-        position bins. With it, there is one per output position bin and energy cell of the
+        Without energy straggling or scattering there is one energy per internal bin, and the rows are the output
+        position bins. With either, there is one per output position bin and energy cell of the
         beam (see straggling.Occupancy). The spread of the beam's direction (scattering, and
         the divergence div of a uniform beam, whose directions fill a disc of radius div:
         a variance of div^2/4) differs between them. Each is shared between two of a set of

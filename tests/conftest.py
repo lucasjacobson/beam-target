@@ -68,7 +68,8 @@ SMALL_CASE = dict(
     position_substeps=[4],
     angle_bin_width=10.0,
     energy_bin_width=0.01,
-    straggling=False,  # Most tests compare with exact results for a beam that does not spread
+    energy_straggling=False,
+    scattering=False,  # Most tests compare with exact results for a beam that does not spread
 )
 
 # Region settings: one value per region (a scalar applies to every region)
@@ -145,14 +146,21 @@ def mixed_source():
 
 
 # Sources with straggling, for the MCNP and OpenMC sampling tests: make_source overrides
-_BARE = dict(beam="proton", pressure=[None], temperature=[None], divergence=[0.0], straggling=True)
+_BARE = dict(
+    beam="proton",
+    pressure=[None],
+    temperature=[None],
+    divergence=[0.0],
+    energy_straggling=True,
+    scattering=True,
+)
 STRAGGLED = {
     # A diverging beam in gas: its directions are spread by the divergence and by scattering
-    "DT50_straggling": dict(straggling=True),
+    "DT50_straggling": dict(energy_straggling=True, scattering=True),
     # A wobbled Gaussian beam, which scattering widens on the way to the wall
     "gaussian_straggling": dict(
-        straggling=True, beam_radius_entry=None, beam_sigma=0.1, beam_wobble_radius=0.15,
-        divergence=[0.0], wall_radius=0.8,
+        energy_straggling=True, scattering=True, beam_radius_entry=None, beam_sigma=0.1,
+        beam_wobble_radius=0.15, divergence=[0.0], wall_radius=0.8,
     ),
     # A thin film, which the beam leaves with a spread of energies
     "lithium_straggling": _BARE | dict(

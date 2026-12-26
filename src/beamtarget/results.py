@@ -15,7 +15,7 @@ from .version import CODE_URL, get_code_version
 SUMMARY_LINE_LENGTH = 100
 
 # Version of the HDF5 output layout; increase it whenever the layout changes
-HDF5_FORMAT_VERSION = 17
+HDF5_FORMAT_VERSION = 18
 
 # Nuclides with less than this fraction of the total activity at every time are left out of
 # summary.toml (source.h5 has them all)
@@ -181,7 +181,8 @@ class Results:
                 ("angle_bin_width", self.angle_bin_width, "deg"),
                 ("energy_bin_width", width, width_unit),
                 ("stopping_power", self.stopping_power, ""),
-                ("straggling", self.straggling, "spread of the beam as it slows down"),
+                ("energy_straggling", self.energy_straggling, "spread of the beam's energy"),
+                ("scattering", self.scattering, "spread of the beam's direction and width"),
                 ("isotopes", self.isotopes, "whether isotope production is calculated"),
                 *(
                     [
@@ -238,7 +239,7 @@ class Results:
                  "standard deviation of the Gaussian beam across it, before any cut, over each "
                  "position bin")
             )  # fmt: skip
-        if self.straggling:
+        if self.energy_straggling or self.scattering:
             sigma, unit = self.in_units(self.beam_energy_sigma_out, "beam_energy")
             datasets += [
                 ("beam_energy_sigma_mids", sigma, unit,

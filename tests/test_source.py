@@ -322,7 +322,9 @@ STRAGGLED_REFERENCE = {
 
 @pytest.mark.parametrize("stopping_power", STRAGGLED_REFERENCE)
 def test_reference_results_with_straggling(stopping_power):
-    s = make_source(T_frac=0.5, stopping_power=stopping_power, straggling=True)
+    s = make_source(
+        T_frac=0.5, stopping_power=stopping_power, energy_straggling=True, scattering=True
+    )
     results = (
         s.yields["DD"], s.yields["DT"], s.neutron_scrape_fraction,
         s.beam_energy_sigma_out[-1] / KEV, s.beam_angle_sigma_out[-1],
@@ -451,7 +453,7 @@ def test_no_neutrons_rejected(overrides, straggling):
     """A beam below the cross-section data (1.8 keV DD, 10 keV DT), or even below the stopping
     powers (1 keV), gives a clear error."""
     with pytest.raises(ValueError, match="no neutrons are produced"):
-        make_source(**overrides, straggling=straggling)
+        make_source(**overrides, energy_straggling=straggling, scattering=straggling)
 
 
 def test_multiple_regions():

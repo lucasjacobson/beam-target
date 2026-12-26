@@ -275,7 +275,9 @@ regions = [{ material = "Mo", length = "0.8 mm", position_bins = 5 }]
 
 
 def test_straggling_keeps_the_rates(molybdenum, library):
-    spread = protons(MO100, 18.0, 0.08, [library("TENDL-2025")], straggling=True)
+    spread = protons(
+        MO100, 18.0, 0.08, [library("TENDL-2025")], energy_straggling=True, scattering=True
+    )
     for nuclide in [(43, 99, 0), (43, 99, 1), (43, 100, 0)]:
         rates = [s.isotope_rates[nuclide].sum() for s in (molybdenum, spread)]
         assert rates[1] == pytest.approx(rates[0], rel=2e-3)
@@ -457,7 +459,15 @@ def test_isotopes_do_not_depend_on_the_particle(library, straggling):
     """The rates are the same whichever particle the case emits, or if it emits none of it."""
     tendl = [library("TENDL-2025")]
     neutrons, helions = (
-        protons(MO100, 10.0, 0.02, tendl, particle=p, straggling=straggling)
+        protons(
+            MO100,
+            10.0,
+            0.02,
+            tendl,
+            particle=p,
+            energy_straggling=straggling,
+            scattering=straggling,
+        )
         for p in ("neutron", "helion")
     )
     assert neutrons.yield_total > 0 and helions.yield_total == 0

@@ -308,7 +308,9 @@ def test_energies_in_each_angle_and_position_bin(sampled):
 def test_checks_detect_straggling(sampled):
     """The checks have the power to tell: particles of a source with straggling do not match the
     same source calculated without it."""
-    without = make_source(**STRAGGLED[sampled["name"]] | dict(straggling=False))
+    without = make_source(
+        **STRAGGLED[sampled["name"]] | dict(energy_straggling=False, scattering=False)
+    )
     i, _ = _bins(without, sampled)
     counts, expected = joint_energies(without, sampled, i, 1)
     with pytest.raises(AssertionError):

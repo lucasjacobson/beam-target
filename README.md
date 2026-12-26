@@ -31,10 +31,10 @@ is funded by SHINE Technologies.
   data. A list, such as `particle = ["neutron", "photon"]`, gives a source of each from one case.
   Photon lines are Doppler shifted, and broadened by the recoil of the nucleus
   where the data identify it.
-- **Straggling** (on by default): the spread of the beam's energy as it slows down. The setting
-  covers multiple scattering too, which spreads the beam's direction and widens it. With
-  `straggling = false`, all beam particles at a depth have the same energy and move along the axis.
-  `straggling = "energy"` spreads only the energy, and `"scattering"` only the direction and width.
+- **Straggling and scattering** (on by default): `energy_straggling` spreads the beam's energy as it
+  slows down, and `scattering` (multiple scattering) spreads its direction and widens it. Each can be
+  turned off with `false`. With both off, all beam particles at a depth have the same energy and move
+  along the axis.
 - **Isotope production** (optional, `isotopes = true`): the rate at which the beam makes each
   nuclide in the target, along the beam and in total. Isomers such as ⁹⁹ᵐTc are included where the
   evaluation tells them from the ground state, with a warning where it does not. With
@@ -196,25 +196,25 @@ including:
 
 ## Assumptions and limitations
 
-- **Straggling** of the beam's energy and direction is on by default (off in `v0.1.0`, which did not
-  have it). It hardly changes the yields of solid targets; it smooths their spectra, and spreads the directions by a few degrees
+- **Energy straggling and scattering** are on by default (`v0.1.0` had neither). They hardly change
+  the yields of solid targets; they smooth their spectra, and spread the directions by a few degrees
   late in the range. In long gas targets scattering also widens the beam (by 0.7 cm, 1 sigma, where
   the neutrons are made in the 140 cm of `DT50`), so more of it is lost to the walls: the yield of
-  `DT50` is 4% lower than with `straggling = false`. The energy spread is Bohr's (reduced at low speeds),
+  `DT50` is 4% lower than with both off. The energy spread is Bohr's (reduced at low speeds),
   and the directions have the distribution of multiple Coulomb scattering, with its wide-angle tail.
   A widened uniform beam is taken as uniform, with the same mean square radius; in the examples the
   yields with the wall losses are within about 1% of those from following single particles. The rare
   large energy losses, elastic scattering by nuclear forces, and the lengthening of the path by
   scattering (0.1%) are left out, and the spreads are taken as independent at each energy. If the
   divergence given was measured in the gas, it may include the scattering already:
-  `straggling = "energy"` then leaves the scattering out. See
+  `scattering = false` then leaves it out. See
   [`straggling.py`](src/beamtarget/straggling.py).
 - **Divergence** grows the beam radius in a straight line, and scattering widens the beam further
   (edge² = the diverged edge² + 4 times the variance of the scattering in each direction). It also
   spreads the directions: it is the angle at the beam's edge, which gives half of it (1 sigma) in
   each plane, added in squares to the scattering's. The directions are not in step with the distance
-  from the axis. With `straggling = false` it only grows the radius, and the beam particles move
-  along the axis.
+  from the axis. With `energy_straggling` and `scattering` both off it only grows the
+  radius, and the beam particles move along the axis.
 - **Isotope production** counts only what the beam makes directly, as a rate [atoms/s] (for a
   radioactive nuclide also its saturation activity, in Bq, if nothing feeds it), with no reactions of
   neutrons or other secondary particles. The activity (`irradiation_time`) is for a constant beam current;

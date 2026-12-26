@@ -79,7 +79,7 @@ from .results import Results
 from .sdef import SdefCard
 from .slowing import SRIM_STOPPING_FILE, STOPPING_POWERS, read_srim_h5, slow_down
 from .spectra import Spectra
-from .straggling import MODES, Occupancy, is_mode
+from .straggling import Occupancy
 from .units import DEFAULT_UNITS, KEV, KILOWATT, MEV, MILLIAMPERE, quantity_of, unit_name
 from .version import CODE_DIR
 
@@ -204,11 +204,12 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             "neutron" (default), "photon", "proton", "deuteron", "triton", "helion", or
             "alpha". All but neutrons need evaluated data (nuclear_data). yield_total and
             energy_bin_width are then this particle's.
-        straggling: Whether the beam spreads in energy, direction, and width as it slows down,
-            with the directions its divergence gives it (see straggling.py). True by default.
-            False gives every beam particle the mean energy at each depth, moving along the axis.
-            "energy" spreads only the energy, and "scattering" only the direction and width; both
-            keep the directions of the divergence.
+        energy_straggling: Whether the beam's energy spreads as it slows down (see
+            straggling.py). True by default. False gives every beam particle at a depth the same
+            energy.
+        scattering: Whether multiple scattering spreads the beam's direction and widens it (see
+            straggling.py). True by default. With either of the two, the beam's directions also
+            spread by its divergence; with neither, every beam particle moves along the axis.
         isotopes: Whether to calculate the rate at which each nuclide is made in the target
             (see calculate_isotopes). False by default.
         irradiation_time: With isotopes, how long the beam is on [s], at a constant current, to
@@ -240,7 +241,8 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         beam_wobble_radius=None,
         beam_max_radius=None,
         particle="neutron",
-        straggling=True,
+        energy_straggling=True,
+        scattering=True,
         isotopes=False,
         irradiation_time=None,
         cooling_times=(),
@@ -288,12 +290,11 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             names = ", ".join(f'"{n}"' for n in PARTICLES)
             raise ValueError(f"{self.name}: particle must be one of {names}, got {particle!r}")
         self.particle = PARTICLES[particle]
-        if not is_mode(straggling):
-            raise ValueError(
-                f'{self.name}: straggling must be true, false, "energy", or "scattering", '
-                f"got {straggling!r}"
-            )
-        self.straggling = straggling if isinstance(straggling, str) else bool(straggling)
+        for key, value in (("energy_straggling", energy_straggling), ("scattering", scattering)):
+            if not isinstance(value, (bool, np.bool_)):
+                raise ValueError(f"{self.name}: {key} must be true or false, got {value!r}")
+        self.energy_straggling = bool(energy_straggling)
+        self.scattering = bool(scattering)
         if not isinstance(isotopes, (bool, np.bool_)):
             raise ValueError(f"{self.name}: isotopes must be true or false, got {isotopes!r}")
         self.isotopes = bool(isotopes)
@@ -777,17 +778,17 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         )
 
     def calculate_straggling(self):
-        """Spread the beam's energy and direction (see straggling.py), if straggling is on.
+        """Spread the beam's energy and direction (see straggling.py), if either is on.
 
         Sets self.occupancy (a straggling.Occupancy, or None), self.mean_energy_grid (the mean
         energy of the beam particles at each internal grid point [eV], those that have stopped
-        included; beam_energy_grid without straggling) and, with straggling, the standard
+        included; beam_energy_grid without energy straggling) and, with either, the standard
         deviations of the energy [eV] and projected direction [rad] of the particles still
         moving in each output position bin (NaN where there are none).
         """
         self.occupancy = None
         self.mean_energy_grid = self.beam_energy_grid
-        if not self.straggling:
+        if not (self.energy_straggling or self.scattering):
             return
         if self.beam_energy_entry <= max(E[0] for E, _ in self.stopping_per_region):
             return  # Stopped as it enters, below the stopping-power table: nothing to spread
@@ -799,7 +800,8 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             self.position_bins_internal,
             self.dx,
             self.beam_energy_grid,
-            *MODES[self.straggling],
+            self.energy_straggling,
+            self.scattering,
         )
         # Energy lost in each step: the path in each energy cell times the stopping power
         k, m, path = occupancy.step, occupancy.cell, occupancy.path
@@ -820,7 +822,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         )
         # All stopped: what is left is rounding
         self.mean_energy_grid[self.mean_energy_grid < 1e-9 * self.beam_energy_entry] = 0.0
-        if self.straggling == "scattering":
+        if not self.energy_straggling:
             self.mean_energy_grid = self.beam_energy_grid  # Exactly
 
         rows = self._output_position_index()[k]
@@ -852,7 +854,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         hollow one, with more of its current near the edge. Divergence is used as
         dr/dx = divergence [rad] (small-angle approximation) unless use_atan is True.
 
-        With straggling, scattering spreads the beam sideways too, with a variance v in each
+        Scattering spreads the beam sideways too, with a variance v in each
         direction (see straggling.py). A uniform beam is taken to stay uniform, with the radius
         that gives the mean square distance from the axis: r^2 grows by 4 v. A Gaussian beam stays
         Gaussian, and its sigma^2 grows by v.
@@ -949,7 +951,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         The beam edge radius (radius_grid), where the neutrons are made, is that cut-off
         radius from the entry point on (with the first wall there, not as the beam enters),
         or GAUSSIAN_EDGE_SIGMAS standard deviations beyond the wobbling radius where nothing
-        cuts the beam. With straggling the standard deviation (sigma_grid) grows along the beam,
+        cuts the beam. With scattering the standard deviation (sigma_grid) grows along the beam,
         and the beam's own maximum radius with it, so that it still holds all of the beam."""
         wobble = self.beam_wobble_radius or 0.0
         sigma = np.full(len(wall_mids) + 1, self.beam_sigma)

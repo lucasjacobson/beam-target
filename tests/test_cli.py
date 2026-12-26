@@ -118,7 +118,7 @@ EXAMPLE_CASES = [
     "DT50_gaussian",
     "DT50_wobbled",
     "DT50_srim",
-    "DT50_no_straggling",
+    "DT50_no_spread",
     "p_Li_isotopes",
     "DT50_beam_stops",
     "DT50_find_length",
@@ -175,9 +175,10 @@ def test_example_cases_show_their_features(example_sources):
     assert s["p_Be_photons"].reactions_present() == ["p9Be_xg"]
     assert list(s["p_Be_photons"].beam_energy_grid) == list(s["p_Be_thick"].beam_energy_grid)
     assert s["DT50_srim"].stopping_power == "srim"
-    assert s["DT50"].straggling and not s["DT50_no_straggling"].straggling
+    for name, on in (("DT50", True), ("DT50_no_spread", False)):
+        assert s[name].energy_straggling is on and s[name].scattering is on
     # The scattered beam reaches the wall, late in the chamber
-    assert 0.94 < s["DT50"].yield_total / s["DT50_no_straggling"].yield_total < 0.97
+    assert 0.94 < s["DT50"].yield_total / s["DT50_no_spread"].yield_total < 0.97
     assert 3.3 * KEV < s["DT50"].beam_energy_sigma_out.max() < 3.7 * KEV
     assert list(s["p_Li_isotopes"].isotope_rates) == [(4, 7, 0)]
     assert s["DT50_beam_stops"].beam_energy_grid[-1] == 0

@@ -44,6 +44,6 @@ Checks:
 ## Release and upkeep
 
 - [ ] Release a new version. Gaussian and wobbled beams, the beam's maximum radius, sources of
-      photons and light ions, straggling, isotope production, and activity came after `v0.1.0`.
-      `CITATION.cff` needs the new version and date. The HDF5 `format_version` went from 13 to 17,
+      photons and light ions, straggling and scattering, isotope production, and activity came after `v0.1.0`.
+      `CITATION.cff` needs the new version and date. The HDF5 `format_version` went from 13 to 18,
       so check that whatever reads those files accepts it.

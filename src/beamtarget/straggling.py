@@ -37,8 +37,8 @@ with V the variance of the projected direction. The path gets longer than the de
 about 1 + V, which is left out: 0.1% over the range of an 18 MeV proton in beryllium or a 300 keV
 deuteron in a D/T gas.
 
-Either part can be left out: the spread in energy, or the scattering (direction and sideways); see
-MODES.
+Either part can be left out: the spread in energy (the setting energy_straggling), or the
+scattering (the setting scattering: direction and sideways).
 
 Energies are in eV here, as in source.py.
 """
@@ -50,13 +50,6 @@ import numpy as np
 
 from .nuclear import BEAMS
 
-# Values of the straggling setting: (energy spreads, scattering spreads direction and width)
-MODES = {
-    True: (True, True),
-    False: (False, False),
-    "energy": (True, False),
-    "scattering": (False, True),
-}
 E2 = 1.43996454e-7  # e^2 / (4 pi eps0) [eV cm]
 ELECTRON_MASS = 510998.95  # [eV]
 HBAR_C = 1.97326980e-5  # [eV cm]
@@ -68,11 +61,6 @@ RANGE_POINTS = 400
 ENTRY_NODES = 48
 # Occupancies below this share of a step are dropped
 SMALLEST_SHARE = 1e-9
-
-
-def is_mode(value):
-    """Whether value is one of MODES (1 and 0, which equal True and False, are not)."""
-    return isinstance(value, (bool, np.bool_, str)) and value in MODES
 
 
 def energy_variance(beam, Z, E):
@@ -236,7 +224,7 @@ class Occupancy:
 
     def __init__(
         self, beam, materials, atom_density, stopping, steps, dx, energy_grid,
-        energy=True, scattering=True,
+        energy, scattering,
     ):  # fmt: skip
         E0 = energy_grid[0]
         tables = [
