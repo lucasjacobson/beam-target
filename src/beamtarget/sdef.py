@@ -8,8 +8,9 @@ from .openmc_source import gaussian_radial_table
 from .results import _make_parent_dir
 from .units import MEV
 
-# Decimal places for the beam radii in the SDEF card [cm]
-SDEF_RADIUS_DECIMALS = 5
+# Beam radii [cm] that agree to this many decimal places share a distribution in the correlated
+# SDEF card: those of a beam that fills the wall can differ in the last digit
+SAME_RADIUS_DECIMALS = 12
 
 # The highest number a distribution can have in MCNP
 MAX_DISTRIBUTION = 999
@@ -300,8 +301,7 @@ class SdefCard:
         """Return distribution sid, of the radius: uniform in area out to the beam edge radius r
         [cm], or for a Gaussian beam the Gaussian of standard deviation sigma [cm] cut off there
         (a density, interpolated linearly)."""
-        # The edge radius to SDEF_RADIUS_DECIMALS decimal places, without trailing zeros
-        edge = f"{r:.{SDEF_RADIUS_DECIMALS}f}".rstrip("0").rstrip(".")
+        edge = f"{r:.15f}"  # In full, like the cosines
         if self.beam_profile != "gaussian":
             return f"  si{sid:<3d} 0 {edge}"
         radii, density = gaussian_radial_table(sigma, r, self.beam_wobble_radius or 0)
@@ -352,9 +352,11 @@ class SdefCard:
         bins = np.flatnonzero(np.any(joint > 0, 1))
         angles = np.flatnonzero(np.any(joint > 0, 0))[::-1]  # From 180 degrees
         isotropic = self.num_angle_bins_out == 1
-        edges = np.round(self.radius_mids_out[bins], SDEF_RADIUS_DECIMALS)
-        edges = np.column_stack((edges, self._radial_sigmas()[bins]))
-        radii, radius_of = np.unique(edges, axis=0, return_inverse=True)
+        edges = np.column_stack((self.radius_mids_out[bins], self._radial_sigmas()[bins]))
+        _, first, radius_of = np.unique(
+            np.round(edges, SAME_RADIUS_DECIMALS), axis=0, return_index=True, return_inverse=True
+        )
+        radii = edges[first]
         fixed = 5 + len(bins) + (0 if isotropic else len(angles))
         fixed += len(radii) if len(radii) > 1 else 0
         count = min((MAX_DISTRIBUTION - fixed) // len(angles), len(bins))
@@ -391,7 +393,7 @@ class SdefCard:
 
         s += "c\n"
         s += "  sc1   Index of the position bin and angle bin (always time zero)\n"
-        s += "  si1  L 0"
+        s += "  si1   L 0"
         s += f" {len(k) - 1}r\n" if len(k) > 1 else "\n"
         s += "  sp1  " + _format_values(weight, ".5e", 6) + "\n"
         s += "c\n" + dependent(2, "Extent: the position bin", ext0 + k)

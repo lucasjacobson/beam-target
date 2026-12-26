@@ -11,7 +11,6 @@ from conftest import SMALL_CASE, channel_warnings, in_code_units, make_source
 from beamtarget.nuclear import REACTIONS
 from beamtarget.plots import _plot_label
 from beamtarget.results import HDF5_FORMAT_VERSION, _toml_wrapped
-from beamtarget.sdef import SDEF_RADIUS_DECIMALS
 from beamtarget.units import KEV, MEV
 from beamtarget.version import CODE_URL
 
@@ -651,16 +650,21 @@ def test_sdef_number_formats(mixed_source):
     cosines = [float(v) for v in entries]
     np.testing.assert_allclose(cosines, mixed_source.cosine_grid_out[::-1], rtol=0, atol=5e-16)
     assert all(b > a for a, b in zip(cosines, cosines[1:]))
-    # Radii to SDEF_RADIUS_DECIMALS decimal places, without trailing zeros; scraped
-    # percentages to 2
+    # Radii in full, with 15 decimal places too; scraped percentages with 2
     radii = re.findall(r"^  si1\d\d +0 (\S+)", text, re.M)
-    assert radii and all(
-        re.fullmatch(rf"\d+(\.\d{{0,{SDEF_RADIUS_DECIMALS - 1}}}[1-9])?", r) for r in radii
-    )
-    expected = np.round(mixed_source.radius_mids_out, SDEF_RADIUS_DECIMALS)[::-1]  # -z: reversed
-    assert [float(r) for r in radii] == list(expected)
+    assert radii and all(re.fullmatch(r"\d+\.\d{15}", r) for r in radii)
+    expected = mixed_source.radius_mids_out[::-1]  # -z: reversed
+    np.testing.assert_allclose([float(r) for r in radii], expected, rtol=0, atol=1e-15)
     scraped = re.findall(r"\$ \((\S+)% scraped\)", text)
     assert scraped and all(re.fullmatch(r"\d+\.\d{2}", p) for p in scraped)
+
+
+def test_sdef_entries_line_up(mixed_source):
+    """The entries of the first distribution start in one column, in both cards."""
+    for correlated in (False, True):
+        text = mixed_source.get_mcnp_sdef(correlated=correlated)
+        starts = [len(re.search(rf"^  {c}1 +", text, re.M).group()) for c in ("sc", "si", "sp")]
+        assert starts == [8, 8, 8]
 
 
 def test_sdef_extent_without_float_artefacts():

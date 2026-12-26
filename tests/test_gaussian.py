@@ -87,7 +87,7 @@ def test_radial_table():
 def test_sdef_card():
     sdef = gaussian().get_mcnp_sdef()
     assert "Gaussian, sigma = 0.4 cm, cut off" in sdef
-    assert "  si3   A 0 99i 1\n" in sdef and "  sp3   0.00000e+00" in sdef
+    assert "  si3   A 0 99i 1.000000000000000\n" in sdef and "  sp3   0.00000e+00" in sdef
     assert "rad = d3\n" in sdef  # One distribution: the edge is the same all along
     card = [line for line in sdef.splitlines() if not line.startswith("c")]
     assert max(map(len, card)) <= 80
@@ -189,7 +189,7 @@ def test_wall_inside_max_radius_scrapes():
 def test_wobbled_outputs(tmp_path):
     g = gaussian(beam_wobble_radius=0.25, beam_max_radius=0.9)
     sdef = g.get_mcnp_sdef()
-    assert "sigma = 0.4 cm, wobbled at 0.25 cm, cut off" in sdef and "A 0 99i 0.9\n" in sdef
+    assert "sigma = 0.4 cm, wobbled at 0.25 cm, cut off" in sdef and "A 0 99i 0.900000000000000\n" in sdef
     path = tmp_path / "source.h5"
     g.write_hdf5(path)
     with h5py.File(path) as f:

@@ -266,17 +266,15 @@ def test_positions_along_the_beam(sampled):
 
 
 def test_radius_and_azimuth(sampled):
-    """Within each position bin, particles fill a disc of the beam edge radius (as written in
-    the card, to SDEF_RADIUS_DECIMALS) at every azimuth: uniformly in area, or for a Gaussian
-    beam as the Gaussian cut off there (see radial_fraction)."""
+    """Within each position bin, particles fill a disc of the beam edge radius at every
+    azimuth: uniformly in area, or for a Gaussian beam as the Gaussian cut off there (see
+    radial_fraction)."""
     s = sampled["source"]
-    from beamtarget.sdef import SDEF_RADIUS_DECIMALS
-
     for k in range(s.position_bins_total):
         in_bin = sampled["i"] == k
         if not np.any(in_bin):  # No neutrons there (past where the beam stops, for example)
             continue
-        R = round(s.radius_mids_out[k], SDEF_RADIUS_DECIMALS)
+        R = s.radius_mids_out[k]
         rho = sampled["rho"][in_bin]
         assert np.all(rho <= R * (1 + 1e-9)), f"{sampled['name']}: outside the beam radius"
         fraction = radial_fraction(s, rho, R, k)
