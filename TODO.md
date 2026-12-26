@@ -23,21 +23,13 @@ What the code leaves out on purpose is described under
 
 Checks:
 
-- [ ] Compare the photon yields of ⁹Be (3.56 MeV) and of heavier targets with measurements. Those of
-      Li, B, C, F, Na, Mg, Al, Si, and P are done: the evaluations are often far off.
+- [ ] Find a measured thick-target yield of the 3.56 MeV photons of ⁹Be. ENDF/B-VIII.1 may lack most of
+      them below about 4 MeV (see the data README), but the one cross section found is an upper limit.
 
 Features:
 
 - [ ] Broaden photon lines in lumped (MT=5) and breakup channels, where the evaluation doesn't say
       which nucleus emits. These lines are only shifted now, except the 3.56 MeV line of p + ⁹Be.
-
-## Isotope production
-
-Checks:
-
-- [ ] Compare ¹⁸F from ¹⁸O(p,n) and ⁶⁴Cu from ⁶⁴Ni(p,n) with the IAEA's recommended yields. Only
-      ⁹⁹ᵐTc has been compared with published data. `isotope_cross_sections` can take the IAEA's
-      tables, but its site has to be read by hand.
 
 ## Release and upkeep
 

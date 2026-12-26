@@ -605,6 +605,26 @@ At 1.77 MeV, FENDL-3.2c gives 1.4 times the measured 478 keV yield of lithium. T
 be missing where the sum is about right: FENDL-3.2c has no 440 keV line of ²³Na or 197 keV line of
 ¹⁹F, and for ²⁷Al it gives about a tenth of the 844 and 1014 keV lines, and ENDF/B-VIII.1 almost none.
 
+**Elements from sulfur up have no lines.** For S, Cl, Ti, Mn, Fe, Co, Ni, Cu, and Zn at 4 MeV,
+FENDL-3.2c and ENDF/B-VIII.1 spread the photons over a few dozen broad steps in energy, so no line
+stands out, however fine the energy bins. The lines Savidou et al. measured for them can only be
+compared with the sum over all energies, in photons/(sr µC) at 90°:
+
+| Target | Measured line | Yield | All photons: FENDL-3.2c | ENDF/B-VIII.1 |
+|---|---|--:|--:|--:|
+| S | 2.13 MeV, ³⁴S(p,p′) | 3.4 × 10⁴ | 61 | none |
+| Cl | 1.61 MeV, ³⁷Cl(p,n), and 2.13 MeV, ³⁷Cl(p,α) | 8.0 × 10⁵ | 5.6 × 10⁶ | none |
+| Ti | 1.36 MeV, ⁴⁸Ti(p,γ) | 3.0 × 10⁴ | 6.9 × 10⁶ | none |
+| Mn | 477 keV, ⁵⁵Mn(p,n) | 1.2 × 10⁶ | 1.4 × 10⁷ | none |
+| Fe | 847 keV, ⁵⁶Fe(p,p′) | 1.7 × 10⁶ | 2.0 × 10⁶ | 4.4 × 10⁶ |
+| Co | 847 keV, ⁵⁹Co(p,α) | 1.6 × 10⁵ | 1.2 × 10⁷ | none |
+| Ni | 478 keV, ⁶⁰Ni(p,γ) | 8.4 × 10³ | 3.5 × 10⁵ | 1.1 × 10⁶ |
+| Cu | 992 keV, ⁶³Cu(p,γ) | 1.6 × 10⁵ | 5.1 × 10⁶ | 4.9 × 10⁶ |
+| Zn | 992 keV, ⁶⁴Zn(p,p′) | 1.9 × 10⁵ | 1.6 × 10⁶ | none |
+
+The sums are larger than the one or two lines measured, as they should be, except for sulfur, whose
+photons FENDL-3.2c all but leaves out. That is no test of the sums themselves.
+
 For the 4.44 MeV line of thick carbon, in 10⁹ photons/(sr µC):
 
 | Proton energy | ENDF/B-VIII.1 | FENDL-3.2c | From measured cross sections | Measured, 0° and 90° |
@@ -622,6 +642,12 @@ evaluations are about 30% low: their cross sections are about half to two thirds
 ones from 12 to 20 MeV. The yields that experiment gives at 25 and 30 MeV cannot be the 4.44 MeV
 line alone: their rise from 25 to 30 MeV needs a cross section of 1.6 b, four times the whole
 non-elastic one of ¹²C (0.40 b).
+
+For the 3.56 MeV line of ⁹Be(p,α)⁶Li\*, ENDF/B-VIII.1 may lack most of the photons below about 4 MeV. It
+gives 0.2 mb at 2.72 MeV, where Soukeras et al. ([arXiv:2110.12398](https://arxiv.org/abs/2110.12398))
+found 33 ± 15 mb, which they call an upper limit because they measured only part of the angles.
+That much from 2 to 4 MeV would add 17% to the photons of 18 MeV protons that stop in beryllium, and
+make the yield at 4 MeV many times higher.
 
 So the photon yields are as good as the evaluation: within about 20% at best, and off by several times,
 or missing, for some light targets. Compare the libraries, and check the lines that matter.
@@ -668,6 +694,50 @@ between its points and 0 below the first, and must reach the beam energy at entr
 the evaluation's sum with the ground state is kept, so that an evaluation that counts the isomer
 as the ground state does not count it twice: the ground state gets what is left. Everything else
 the beam makes still comes from the evaluation. The particles emitted do not change.
+
+### ¹⁸F from ¹⁸O(p,n) and ⁶⁴Cu from ⁶⁴Ni(p,n)
+
+The libraries' cross sections against the ones the IAEA recommends (Hermanne et al.,
+[arXiv:2006.03125](https://arxiv.org/abs/2006.03125), read off the fitted curves of its figures 5b
+and 7b, not from tables), in mb. The authors give an uncertainty of about 5-20% for ¹⁸F and 8-10%
+for ⁶⁴Cu above 5 MeV:
+
+| Proton energy | ¹⁸F: recommended | TENDL-2025 | FENDL-3.2c | ⁶⁴Cu: recommended | TENDL-2025 | FENDL-3.2c | JENDL-5 | ENDF/B-VIII.1 |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| 5 MeV | 522 | 265 | 283 | 194 | 321 | 237 | 295 | 267 |
+| 6 MeV | 377 | 290 | 300 | 419 | 470 | 377 | 449 | 282 |
+| 8 MeV | 263 | 322 | 318 | 554 | 647 | 615 | 675 | 204 |
+| 10 MeV | 203 | 283 | 179 | 657 | 753 | 764 | 817 | 414 |
+| 12 MeV | 162 | 200 | 100 | 590 | 557 | 590 | 626 | 446 |
+| 14 MeV | 122 | 109 | 59 | 329 | 259 | 301 | 307 | 289 |
+| 16 MeV | 80 | 63 | 35 | 170 | 133 | 185 | 162 | 173 |
+| 18 MeV | 51 | 43 | 22 | 100 | 83 | 133 | 103 | 113 |
+
+This code's saturation yields with each, for protons that stop in H₂¹⁸O and in ⁶⁴Ni, in GBq/µA:
+
+| Proton energy | ¹⁸F: recommended | TENDL-2025 | FENDL-3.2c | ⁶⁴Cu: recommended | TENDL-2025 | FENDL-3.2c | JENDL-5 | ENDF/B-VIII.1 |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| 8 MeV | 3.89 | 3.71 | 3.90 | 2.22 | 2.97 | 2.42 | 2.92 | 1.49 |
+| 11 MeV | 6.54 | 7.55 | 6.62 | 6.33 | 7.66 | 7.01 | 8.01 | 3.88 |
+| 14 MeV | 8.88 | 10.4 | 8.06 | 10.4 | 11.4 | 11.0 | 12.3 | 7.06 |
+| 18 MeV | 11.1 | 12.1 | 9.01 | 12.7 | 13.2 | 13.5 | 14.4 | 9.37 |
+
+ENDF/B-VIII.1 is too low for ⁶⁴Cu. It has no protons on ¹⁸O, and JENDL-5's file for them does not
+list ¹⁸F at all (a warning says its products do not add up). No evaluation follows the resonances of
+¹⁸O(p,n) below about 7 MeV. `isotope_cross_sections` can use the recommended cross sections instead.
+
+Against measured activities:
+
+- **⁶⁴Cu:** 8.2 ± 0.7 GBq after 76 min at 121 µA of 16 MeV protons on 8.5 mg/cm² of 98% ⁶⁴Ni at 6° to the
+  beam (Thisgaard et al., [WTTC13 abstract 23](https://wttc.triumf.ca/pdf/2010/023_WTTC13%20-%20Thisgaard.pdf)),
+  or 1.02 ± 0.09 GBq/µA at saturation. This code gives 1.03 with the recommended cross sections,
+  1.02 with ENDF/B-VIII.1, 0.98 with JENDL-5, 1.08 with FENDL-3.2c, and 0.81 with TENDL-2025. The
+  target is thin, and covers only 16 to 14.4 MeV.
+- **¹⁸F:** 8.3-8.7 GBq/µA in water targets with over 92% ¹⁸O and 18 MeV protons (Devillet et al.,
+  [Cyclotrons 2013, WEPSH043](https://accelconf.web.cern.ch/CYCLOTRONS2013/papers/wepsh043.pdf)).
+  With the recommended cross sections this code gives 10.0-10.7, for 92-98% ¹⁸O and with or without a
+  35 µm Havar window. That is the most a target could make: it leaves out ¹⁸F that is not
+  recovered and beam that passes through boiling water.
 
 ### Choosing data
 
@@ -742,6 +812,12 @@ Measurements compared with above:
   7.0-MeV", ANL/NDM-124, Argonne National Laboratory (1991).
 - R. Alba et al., "Measurement of neutron yield by 62 MeV proton beam on a thick beryllium
   target", arXiv:1208.1713 (2012).
+- A. Hermanne et al., "Upgrade of IAEA recommended data of selected nuclear reactions for
+  production of PET and SPECT isotopes", arXiv:2006.03125 (2020).
+- H. Thisgaard et al., "Production of therapeutic quantities of ⁶⁴Cu and ¹¹⁹Sb for radionuclide
+  therapy using a small PET cyclotron", WTTC13 abstract 23 (2010).
+- F. Devillet et al., "Performance of IBA new conical shaped niobium [¹⁸O] water targets",
+  Cyclotrons 2013, WEPSH043.
 - I. Tilquin et al., Nucl. Instrum. Methods Phys. Res. A 545 (2005) 339.
 - H. J. Brede et al., "Neutron yields from thick Be targets bombarded with deuterons or
   protons", Nucl. Instrum. Methods Phys. Res. A 274 (1989) 332–344, as used by A. Fenyvesi,

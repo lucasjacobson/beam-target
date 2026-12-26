@@ -124,6 +124,13 @@ TC99M = np.array(
      (14.9, 252), (15.9, 255), (17.0, 253), (18.2, 237)]
 ).T  # fmt: skip
 
+# 64Ni(p,n)64Cu recommended by the IAEA, read off figure 7b of Hermanne et al., arXiv:2006.03125:
+# beam energy [MeV] and cross section [mb]
+CU64 = np.array(
+    [(2.54, 0), (3, 16), (4, 82), (5, 194), (6, 419), (8, 554), (10, 657), (11, 660), (12, 590),
+     (13, 460), (14, 329), (15, 233), (16, 170), (17, 128), (18, 100), (20, 69)]
+).T  # fmt: skip
+
 
 @pytest.fixture(scope="module")
 def tc99m_file(tmp_path_factory):
@@ -148,6 +155,19 @@ def test_technetium_yields_of_the_same_cross_sections(
     built_up = 1 - 0.5 ** (hours / 6.0067)
     activity = source.isotope_rates[43, 99, 1].sum() * built_up / 1e9
     assert activity == pytest.approx(expected, rel=0.03)
+
+
+def test_copper_activity_measured(tmp_path):
+    """8.2 +- 0.7 GBq of 64Cu after 76 min at 121 uA of 16 MeV protons on 8.5 mg/cm2 of 98% 64Ni
+    at 6 degrees to the beam (Thisgaard et al., WTTC13 abstract 23, 2010)."""
+    np.savetxt(tmp_path / "cu64.txt", CU64.T)
+    density = 8.9
+    material = Material("Ni", "solid", atoms={"64Ni": 0.98, "58Ni": 0.02}, density=density)
+    source = protons(material, 16.0, 8.5e-3 / np.sin(np.radians(6)) / density, None,
+                     isotope_cross_sections={"64Ni": {"64Cu": tmp_path / "cu64.txt"}})  # fmt: skip
+    assert source.beam_energy_grid[-1] / MEV == pytest.approx(14.3, abs=0.2)
+    activity = source.isotope_rates[29, 64, 0].sum() * 121 * (1 - 0.5 ** (76 / 60 / 12.701))
+    assert activity / 1e9 == pytest.approx(8.2, abs=0.7)
 
 
 def test_cross_section_replaces_one_nuclide(molybdenum, library, tc99m_file):
