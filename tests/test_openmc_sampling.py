@@ -200,7 +200,8 @@ def test_positions_along_the_beam(sampled):
 
 def test_radius_and_azimuth(sampled):
     """Within each position bin, particles fill a disc of the beam edge radius uniformly in
-    area (rho^2 / R^2 uniform on [0, 1]), at every azimuth around the axis."""
+    area (rho^2 / R^2 uniform on [0, 1]), or as the Gaussian cut off there, at every azimuth
+    around the axis."""
     s = sampled["source"]
     i, _ = _bins(s, sampled)
     for k in range(s.position_bins_total):
@@ -210,7 +211,11 @@ def test_radius_and_azimuth(sampled):
         R = s.radius_mids_out[k]
         rho = sampled["rho"][in_bin]
         assert np.all(rho <= R * (1 + 1e-9)), f"{sampled['name']}: outside the beam radius"
-        assert_mean_matches((rho / R) ** 2, 0.5, 1 / 12, f"{sampled['name']}: rho^2, bin {k}")
+        fraction = (rho / R) ** 2
+        if s.beam_profile == "gaussian":
+            sigma = s.sigma_mids_out[k]
+            fraction = s.beam_radial_cdf(rho, sigma) / s.beam_radial_cdf(R, sigma)
+        assert_mean_matches(fraction, 0.5, 1 / 12, f"{sampled['name']}: radius, bin {k}")
     n = len(sampled["rho"])
     for key in ("across_unit", "u_across_unit"):  # Uniform azimuth: unit vectors average 0
         mean = np.mean(sampled[key], axis=0)

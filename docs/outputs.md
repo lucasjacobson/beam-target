@@ -58,7 +58,7 @@ The complete result, from which the other files can all be remade. Its file attr
 | `input_file` | The input file, when run from one |
 | `direction`, `entry_position`, `backstop_position` | Where the source was placed for the case: the beam direction, and the points where the beam enters and reaches the backstop [cm] |
 | `beam_profile` | `"uniform"` (a beam uniform across its edge radius) or `"gaussian"` (a round Gaussian cut off at its edge radius) |
-| `beam_sigma`, `beam_wobble_radius`, `beam_sigma_units` | For a Gaussian beam: its standard deviation in each direction across the beam, and the radius of the circle its center is wobbled around (0 for none), both in `beam_sigma_units` |
+| `beam_sigma`, `beam_wobble_radius`, `beam_sigma_units` | For a Gaussian beam: its standard deviation in each direction across the beam as it enters, and the radius of the circle its center is wobbled around (0 for none), both in `beam_sigma_units` |
 | `warnings` | Open neutron channels that were not modeled (or, for another particle, reactions whose data do not give it), evaluations skipped because their format is not supported, and regions whose position mesh is too coarse (empty if none) |
 
 Every dataset has a `units` attribute (the case's units, as in the text files), and those at
@@ -72,6 +72,7 @@ hold one value per bin.
 | `beam_energy_grid`, `radius_grid`, `scrape_grid`, `current_grid` | Beam energy, edge radius, fraction scraped off, and current at each position grid point |
 | `beam_energy_mids`, `radius_mids`, `scrape_mids`, `current_mids` | The same per position bin, as used in the SDEF card and `axial_profile.txt` |
 | `angle_grid` | Emission-angle mesh [deg] |
+| `beam_sigma_mids` | For a Gaussian beam: its standard deviation across it over each position bin, before the walls cut it off (since `format_version` 17). With `straggling`, scattering makes it grow |
 | `beam_energy_sigma_mids`, `beam_angle_sigma_mids` | With `straggling` only: the standard deviations of the beam's energy, and of its direction [deg] in each plane (its divergence included), over each position bin. `beam_energy_grid` stays the energy without straggling |
 | `isotope_rates` | With `isotopes` only: the rate at which each nuclide is made [atoms/s] in each position bin, shape `(nuclides, len(x_grid) - 1)`; attributes `nuclides` (names, such as `99mTc`) and `dimensions` |
 | `activities` | With `irradiation_time` only: the activity of each radioactive nuclide [Bq] at each time in each position bin, shape `(nuclides, times, len(x_grid) - 1)`; attributes `nuclides` and `dimensions` (since `format_version` 16) |

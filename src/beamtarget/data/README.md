@@ -448,8 +448,21 @@ Nearly all of that shortfall is in neutrons below 2.3 MeV, which are 30%, 25%, a
 above 0.3 MeV at 14.8, 18, and 23 MeV (figure 9 of [Lone's report](https://nvlpubs.nist.gov/nistpubs/Legacy/IR/nbsir77-1279.pdf)),
 but 13%, 10%, and 8% of FENDL's: FENDL gives about 0.3 of the measured yield below 2.3 MeV and
 0.97, 0.93, and 0.90 above it, where Lone's systematic uncertainty is up to 15%. Below 2 MeV it is larger, as
-the detector's efficiency there depends on its threshold, so the comparison does not show which of the two is
-wrong. Measurements of thick beryllium disagree by 25-40% among themselves
+the detector's efficiency there depends on its threshold.
+A second measurement, down to 0.06 MeV and with a systematic uncertainty of 4%, also puts FENDL-3.2c
+low there ([Meadows, 1991](https://www.osti.gov/biblio/5796157)). At 0° from thick beryllium it gives 1.08,
+0.92, and 0.92 of the total yield at 3, 5, and 7 MeV, and at 7 MeV:
+
+| Neutron energy [MeV] | FENDL-3.2c / measured |
+|---|--:|
+| 0.06-0.5 | 0.77 |
+| 0.5-1 | 0.64 |
+| 1-2 | 0.73 |
+| 2-3.2 | 0.94 |
+| above 3.2 | 1.07 |
+
+So FENDL-3.2c lacks neutrons below about 2 MeV from deuterons on beryllium. (Meadows did not correct for
+neutrons scattered into the beam by the target assembly, which add some at low energies.) Measurements of thick beryllium disagree by 25-40% among themselves
 ([Morrell et al., 2023](https://arxiv.org/abs/2212.00218)). TENDL-2025 gives only 0.15-0.17 of FENDL's 0° yield.
 The p + ⁹Be evaluation that ENDF/B, FENDL-3.2c, and TENDL-2021 share gives 65-73%
 of the total yields measured at 62-65 MeV, and 64-81% of Lone's 0° yields at 14.8-23 MeV, but
@@ -504,9 +517,11 @@ production: every channel of the beam's reactions that lists it, merged into one
   channels and from reactions that emit several particles, such as (p,np)) are only shifted, by
   the motion of the center of mass.
 - **Decay in flight** is assumed for the shift and the broadening. It holds for the levels of light
-  nuclei that live much less than about 1 ps (such as 3.56 MeV in ⁶Li and 4.44 MeV in ¹²C). A
-  nucleus that lives longer (such as ¹⁶O at 6.13 MeV, 27 ps) slows down or stops in a solid
-  first, and its line is really narrower and less shifted than given here.
+  nuclei that live much less than about 1 ps (such as 3.56 MeV in ⁶Li and 4.44 MeV in ¹²C). The
+  exception is ¹⁶O at 6.13 MeV, which lives 26.6 ps on average
+  ([Tilley et al., 1993](https://nucldata.tunl.duke.edu/nucldata/HTML/A=16/16_13_1993.pdf)): in a
+  solid it stops first, so its line, wherever the evaluation gives it as a line, is emitted at rest.
+  Lines of other long-lived levels in solids are really narrower and less shifted than given here.
 - **Light ions** include the undetected partner of a two-body channel (LAW=4), going the
   opposite way, and all the particles of a phase-space breakup (LAW=6), such as the protons of
   D(p,np)H.
@@ -723,6 +738,8 @@ Measurements compared with above:
   E1986).
 - M. A. Lone et al., "Thick target neutron yields and spectral distributions from the
   ⁷Li(d,n) and ⁹Be(d,n) reactions", Nucl. Instrum. Methods 143 (1977) 331–344 (EXFOR C1837).
+- J. W. Meadows, "The thick-target ⁹Be(d,n) neutron spectra for deuteron energies between 2.6 and
+  7.0-MeV", ANL/NDM-124, Argonne National Laboratory (1991).
 - R. Alba et al., "Measurement of neutron yield by 62 MeV proton beam on a thick beryllium
   target", arXiv:1208.1713 (2012).
 - I. Tilquin et al., Nucl. Instrum. Methods Phys. Res. A 545 (2005) 339.

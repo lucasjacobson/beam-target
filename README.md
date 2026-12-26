@@ -31,8 +31,8 @@ is funded by SHINE Technologies.
   data. A list, such as `particle = ["neutron", "photon"]`, gives a source of each from one case.
   Photon lines are Doppler shifted, and broadened by the recoil of the nucleus
   where the data identify it.
-- **Straggling** (optional, `straggling = true`): the spread of the beam's energy and direction
-  as it slows down.
+- **Straggling** (optional, `straggling = true`): the spread of the beam's energy and direction,
+  and its widening by scattering, as it slows down.
 - **Isotope production** (optional, `isotopes = true`): the rate at which the beam makes each
   nuclide in the target, along the beam and in total. Isomers such as ⁹⁹ᵐTc are included where the
   evaluation tells them from the ground state, with a warning where it does not. With
@@ -177,8 +177,12 @@ including:
   other light targets the evaluations can be off by several times (see the data README).
 - **Straggling:** the energy spread agrees with MCNP 6.3's within 3% for protons in beryllium
   (to a third of their energy) and lithium, and with a random walk of single particles. The
-  direction spread is 5–12% narrower than MCNP's, which has the wide-angle tails too. MCNP and
-  OpenMC also sample sources with straggling, as above.
+  angles that hold 50% and 90% of the beam agree within 4%, and in lithium the 99% angle within 1%
+  (in beryllium at 18 MeV MCNP's is larger, as nuclei scatter protons elastically too). The beam's
+  sideways spread agrees within 8% (the radius that holds half of it) and 13% (90%). For 300 keV
+  deuterons in D/T gas, given MCNP's stopping power, which is lower than ICRU 49's, the energy spread
+  agrees within 3%, the 50% and 90% angles within 2%, and those radii within 10% and 15%, down to
+  92 keV. MCNP and OpenMC also sample sources with straggling, as above.
 - **Isotope production:** from the ¹⁰⁰Mo(p,2n)⁹⁹ᵐTc cross sections measured by
   [Dellepiane et al.](https://arxiv.org/abs/2610.36949), the ⁹⁹ᵐTc yields they calculated for
   four targets are reproduced within 3%. With an evaluation, the yields are as good as its cross
@@ -191,12 +195,16 @@ including:
 ## Assumptions and limitations
 
 - **Straggling** of the beam's energy and direction is off by default. It hardly changes the
-  yields of targets that stop the beam; it smooths the spectra of thick solid targets, and
-  spreads the directions by a few degrees late in the range. With `straggling = true`, the energy
-  spread is Bohr's (reduced at low speeds), and the direction spread is the Gaussian part of
-  Molière's multiple scattering. The rare large energy losses and deflections are left out, and
-  the spread of the beam's path sideways and its lengthening by scattering are too. The two
-  spreads are taken as independent at each energy. See
+  yields of solid targets; it smooths their spectra, and spreads the directions by a few degrees
+  late in the range. In long gas targets scattering also widens the beam (by 0.7 cm, 1 sigma, where
+  the neutrons are made in the 140 cm of `DT50`), so more of it is lost to the walls: the yield of
+  `DT50` falls by 4%. With `straggling = true`, the energy spread is Bohr's (reduced at low speeds),
+  and the directions have the distribution of multiple Coulomb scattering, with its wide-angle tail.
+  A widened uniform beam is taken as uniform, with the same mean square radius; in the examples the
+  yields with the wall losses are within about 1% of those from following single particles. The rare
+  large energy losses, elastic scattering by nuclear forces, and the lengthening of the path by
+  scattering (0.1%) are left out, and the spreads are taken as independent at each energy. If the
+  divergence given was measured in the gas, it may include the scattering already. See
   [`straggling.py`](src/beamtarget/straggling.py).
 - **Divergence** only grows the beam radius: the beam particles are taken to move along the
   axis (a 36 mrad divergence tilts them by about 2°, the same order as straggling). With

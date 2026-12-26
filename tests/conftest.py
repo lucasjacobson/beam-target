@@ -148,6 +148,11 @@ _BARE = dict(beam="proton", pressure=[None], temperature=[None], divergence=[0.0
 STRAGGLED = {
     # A diverging beam in gas: its directions are spread by the divergence and by scattering
     "DT50_straggling": dict(straggling=True),
+    # A wobbled Gaussian beam, which scattering widens on the way to the wall
+    "gaussian_straggling": dict(
+        straggling=True, beam_radius_entry=None, beam_sigma=0.1, beam_wobble_radius=0.15,
+        divergence=[0.0], wall_radius=0.8,
+    ),
     # A thin film, which the beam leaves with a spread of energies
     "lithium_straggling": _BARE | dict(
         material=Material("7Li", "solid", atoms={"7Li": 1}, density=0.534), length=[1e-3],

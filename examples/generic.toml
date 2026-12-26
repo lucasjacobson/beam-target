@@ -266,8 +266,9 @@ regions            = [{ use = "chamber", divergence = "0 mrad" }]
 stopping_power = "srim"
 
 # Straggling: the beam's energy and direction spread as it slows down, here by up to 3.5 keV
-# and 6 degrees (1 sigma, in each plane), with its divergence added to the directions. The yields
-# hardly change; the spectra in each direction get smoother.
+# and 6 degrees (1 sigma, in each plane), with its divergence added to the directions. The
+# spectra in each direction get smoother. Scattering also widens the beam, so the wall takes more of
+# it, and the yield falls by 4%.
 [cases.DT50_straggling]
 straggling = true
 

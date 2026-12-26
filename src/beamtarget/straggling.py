@@ -17,10 +17,25 @@ Omega^2 is Bohr's (4 pi z^2 e^4 per electron), with the relativistic factor and 
 Scharff's reduction for beams slower than the target's electrons. The rare hard collisions with
 nuclei, which make a long tail and not a wider peak, are left out.
 
-**Direction.** The beam's direction diffuses by multiple Coulomb scattering: Moliere's theory, with
-Hanson's Gaussian width (its projected angle is chi_c sqrt((B - 1.2) / 2)). What the reactions emit
-at an angle to the local beam direction is spread by the same diffusion on the sphere (see
-AngularDiffusion).
+**Direction.** The beam's direction changes by multiple Coulomb scattering, with the exact
+distribution of Goudsmit and Saunderson for single scatterings on screened nuclei (Moliere's
+screening angle chi_a): the l-th Legendre moment of the direction is exp(-G_l), with
+
+    G_l = l (l + 1) chi_c^2 / 4 (ln(4 / chi_a^2) + 1 - 2 H_l)
+
+where H_l is the harmonic number. It holds the rare wide-angle scatterings as well as the many small
+ones. What the reactions emit at an angle to the local beam direction is spread the same way (see
+DirectionSpread). Where a width is wanted, it is Hanson's Gaussian one, of the middle of the
+distribution (its projected angle is chi_c sqrt((B - 1.2) / 2)).
+
+**Sideways.** The scattered beam also drifts away from its axis: its position in each direction
+across the beam gains the variance (Fermi and Eyges)
+
+    2 * integral from 0 to x of (x - x') V(x') dx'
+
+with V the variance of the projected direction. The path gets longer than the depth by a factor of
+about 1 + V, which is left out: 0.1% over the range of an 18 MeV proton in beryllium or a 300 keV
+deuteron in a D/T gas.
 
 Energies are in eV here, as in source.py.
 """
@@ -252,8 +267,16 @@ class Occupancy:
             found.append((k + first[r], m, out[k, m]))
         self.step, self.cell, self.path = (np.concatenate(a) for a in zip(*found))
 
-        self.angle_variance = self._scattering(
+        self.angle_variance, self.scattering, self.screening = self._scattering(
             beam, materials, atom_density, tables, cell_region, top, low
+        )
+
+        # Of the beam's position across it, at each end of the depth steps [cm^2]
+        tilt = np.minimum(self.angle_variance, 1 / 3)  # That of any direction at all
+        tilt = tilt[np.minimum(np.arange(len(dx)), last)]
+        drift = np.concatenate(([0.0], np.cumsum(tilt * dx)))
+        self.sideways_variance = np.concatenate(
+            ([0.0], np.cumsum(2 * drift[:-1] * dx + tilt * dx**2))
         )
 
     def per_step(self, values, num_steps):
@@ -261,9 +284,11 @@ class Occupancy:
         return np.bincount(self.step, self.path * values[self.cell], minlength=num_steps)
 
     def _scattering(self, beam, materials, atom_density, tables, cell_region, top, low):
-        """Variance [rad^2] of the beam's projected direction, from multiple scattering, when its
-        energy is in each cell. It follows the unstraggled beam: at one energy, the scattering
-        so far hardly depends on the depth it was reached at."""
+        """The multiple scattering of the beam when its energy is in each cell: the variance
+        [rad^2] of its projected direction (the middle of the distribution), and chi_c^2 [rad^2]
+        and ln(4 / chi_a^2), which give the whole distribution (see DirectionSpread). It follows
+        the unstraggled beam: at one energy, the scattering so far hardly depends on the depth it
+        was reached at."""
         particle = BEAMS[beam]
         mass = particle.mass * 1e6
         E = self.energy
@@ -291,13 +316,24 @@ class Occupancy:
         B = np.maximum(b, 1.2)  # B - ln B = b
         for _ in range(60):
             B = np.maximum(b + np.log(B), 1.2)
-        return total * (B - 1.2) / 2
+        return total * (B - 1.2) / 2, total, np.log(4) - mean_log
 
 
-class AngularDiffusion:
-    """Spreads emission angles by the spread of the beam's direction: diffusion on the sphere
-    between emission-angle bins (edges in degrees, 0 to 180). It conserves the particles, and
-    the spread it gives does not depend on the bins' width."""
+def harmonic(x):
+    """The harmonic number of x >= 0, a whole number or not."""
+    y = np.asarray(x, dtype=float) + 7
+    digamma = np.log(y) - 1 / (2 * y) - 1 / (12 * y**2) + 1 / (120 * y**4) - 1 / (252 * y**6)
+    return digamma + np.euler_gamma - sum(1 / (x + k) for k in range(1, 7))
+
+
+class DirectionSpread:
+    """Spreads emission angles by the spread of the beam's direction, between emission-angle
+    bins (edges in degrees, 0 to 180). It conserves the particles, and the spread it gives does
+    not depend on the bins' width.
+
+    The matrix of diffusion on the sphere has the Legendre functions as its eigenvectors, with
+    the eigenvalues -l (l + 1) / 2, on bins as good as exactly; the same vectors with the moments
+    of another distribution of the direction spread the angles by that one."""
 
     def __init__(self, angle_edges):
         theta = np.radians(angle_edges)
@@ -311,9 +347,17 @@ class AngularDiffusion:
         L[i, i + 1] = L[i + 1, i] = flow / np.sqrt(size[i] * size[i + 1])
         self.rates, self.vectors = np.linalg.eigh(L)
         self.scale = np.sqrt(size)
+        self.order = -2 * np.minimum(self.rates, 0)  # l (l + 1), decreasing
+        self.harmonic = harmonic(np.sqrt(self.order + 0.25) - 0.5)
 
-    def matrix(self, variance):
-        """The share of the particles in each bin (column) that ends in each bin (row), for a
-        variance [rad^2] of the projected direction."""
-        spread = (self.vectors * np.exp(self.rates * variance)) @ self.vectors.T
-        return np.clip(spread * self.scale[:, None] / self.scale[None, :], 0, None)
+    def matrix(self, scattering=0.0, screening=0.0, variance=0.0):
+        """The share of the particles in each bin (column) that ends in each bin (row), for
+        multiple scattering with this chi_c^2 [rad^2] and ln(4 / chi_a^2), and a Gaussian spread
+        with this variance [rad^2] of the projected direction besides."""
+        moment = self.order * (screening + 1 - 2 * self.harmonic)
+        # That is for l well below 1 / chi_a; past it G_l levels off instead of falling
+        moment = np.maximum.accumulate(moment[::-1])[::-1]
+        exponent = -scattering / 4 * moment + self.rates * variance
+        spread = (self.vectors * np.exp(exponent)) @ self.vectors.T
+        spread = np.clip(spread * self.scale[:, None] / self.scale[None, :], 0, None)
+        return spread / spread.sum(axis=0)

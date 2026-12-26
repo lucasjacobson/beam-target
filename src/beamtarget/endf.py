@@ -130,6 +130,10 @@ EJECTILES = {
 # Photon lines in a lumped channel (MT=5) that only one reaction with one ejectile can make:
 # (beam, target, line [MeV]): ejectile. The 0+ level of 6Li at 3.563 MeV, from 9Be(p,a)
 LUMPED_LINES = {("p", (4, 9), 3.563): "alpha"}
+# Photon lines [MeV] from levels that live much longer than a recoiling nucleus takes to stop in a
+# solid (less than 1 ps), by nucleus (Z, A): in a solid they are emitted at rest, at their own energy.
+# 16O at 6.130 MeV has a mean life of 26.6 ps (Tilley et al., Nucl. Phys. A 564 (1993) 1, table 16.13)
+LONG_LIVED_LINES = {(8, 16): (6.130,)}
 # A photon distribution whose whole continuum is one bin up to at most this energy [MeV], and whose
 # lines have at most this probability in all, is a placeholder for data the evaluation does not
 # have (see _drop_placeholders). In TENDL-2025 the bin is 0 to 1.5 keV and the lines have none
@@ -525,6 +529,28 @@ class _Continuum:
     def top(self):
         """Highest energy of the continuum, which unit base stretches (0 for lines alone)."""
         return self.energies[-1] if len(self.energies) else 0.0
+
+    @property
+    def total(self):
+        """The integral of the continuum and the lines."""
+        f0, step = self.f0, np.diff(self.energies)
+        total = np.sum((f0[:-1] if self.lep == 1 else (f0[:-1] + f0[1:]) / 2) * step)
+        return total + (0.0 if self.lines is None else np.sum(self.lines.f0))
+
+    def without_lines(self, chosen):
+        """Split off some of the lines (a mask): (the rest, those lines alone, their share of the
+        total)."""
+
+        def part(keep):
+            x = self.lines
+            return _Continuum(x.energies[keep], x.f0[keep], x.lep, x.kind, x.params[keep])
+
+        rest = _Continuum(self.energies, self.f0, self.lep, self.kind, self.params, part(~chosen))
+        none = np.zeros(0)
+        alone = _Continuum(none, none, 1, "isotropic", np.zeros((0, 0)), part(chosen))
+        total = self.total
+        share = float(np.sum(alone.lines.f0) / total) if total > 0 else 0.0
+        return rest, alone, share
 
     @property
     def is_placeholder(self):
@@ -1218,6 +1244,24 @@ class ParticleProduction:
                 speeds[i] = p / np.hypot(p, m4)
         return speeds
 
+    def _stopped_lines(self, channel, lines):
+        """Which photon lines of a channel come from a nucleus that stops before it emits them, in
+        a solid (see LONG_LIVED_LINES). In a lumped channel the nucleus is not known: a line of
+        that energy is taken to be its own if the nucleus is among those the reaction can leave."""
+        beam = BEAMS[self.beam]
+        Z, A = beam.Z + self.target[0], beam.A + self.target[1]
+        ejectile = PARTICLES[EJECTILES[channel.mt]] if channel.mt in EJECTILES else None
+        stopped = np.zeros(len(lines.energies), dtype=bool)
+        for (z, a), energies in LONG_LIVED_LINES.items():
+            if ejectile is not None:
+                possible = (Z - ejectile.Z, A - ejectile.A) == (z, a)
+            else:
+                possible = channel.mt == 5 and 0 <= Z - z <= 2 and 0 <= A - a <= 4
+            if possible:
+                for energy in energies:
+                    stopped |= np.abs(lines.energies - energy) < 0.01
+        return stopped
+
     @staticmethod
     def _recoil_moments(partner, E):
         """Legendre moments a_l (a_0 = 1) of the CM direction of the nucleus left by a two-body
@@ -1254,6 +1298,7 @@ class ParticleProduction:
         two_body=True,
         laws=None,
         cache=None,
+        solid=False,
     ):
         """Return the neutron production cross section [b] in each (lab angle, lab energy)
         bin at beam energy E [MeV], and the total [b].
@@ -1269,6 +1314,8 @@ class ParticleProduction:
             two_body: Include the two-body (LAW=2) channels; leave them out to calculate
                 them separately with two_body_spectrum.
             laws: Only the other channels with these LAW numbers (default: all of them).
+            solid: Whether the target is a solid, in which nuclei that live long enough stop
+                before they emit their photons (see LONG_LIVED_LINES).
             cache: A dict kept between calls for the same mesh (such as the beam energies of
                 one case), holding lab-frame tables (LAW=7) already binned on the mesh: they
                 do not depend on the beam energy, so each is binned once.
@@ -1306,14 +1353,22 @@ class ParticleProduction:
                 if channel.law == 7:
                     out += self._bin_lab_table(dist, scale, w, grid, cache)
                 elif self.particle.name == "photon":
-                    recoil = None
+                    recoil, left = None, w
+                    if solid and dist.lines is not None:
+                        stopped = self._stopped_lines(channel, dist.lines)
+                        if stopped.any():
+                            dist, still, share = dist.without_lines(stopped)
+                            out += self._bin_photons(
+                                still, 1.0, w * share, "lab", beta, gamma, num_cm_angles, grid
+                            )
+                            left = w * (1 - share)
                     if dist.lines is not None:
                         recoil = (
                             self._recoil_speeds(channel, dist.lines, E),
                             self._recoil_moments(channel.partner, E),
                         )
                     out += self._bin_photons(
-                        dist, scale, w, channel.frame, beta, gamma, num_cm_angles, grid, recoil
+                        dist, scale, left, channel.frame, beta, gamma, num_cm_angles, grid, recoil
                     )
                 else:
                     out += self._bin_continuum(

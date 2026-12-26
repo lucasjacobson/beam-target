@@ -237,14 +237,16 @@ def correlated(request, tmp_path_factory):
     return sample_case(request.param, tmp_path_factory.mktemp(request.param), correlated=True)
 
 
-def radial_fraction(s, rho, R):
-    """The fraction of the beam within radius rho of the axis, of a beam whose edge is R:
+def radial_fraction(s, rho, R, k):
+    """The fraction of the beam within radius rho of the axis, of a beam whose edge is R in
+    position bin k:
     uniform on [0, 1] for particles sampled from the right radial distribution. For a uniform
     beam (rho/R)^2; for a Gaussian one (wobbled or not) cut off at R, F(rho) / F(R), with F
     its fraction within a radius (beam_radial_cdf)."""
     if s.beam_profile == "uniform":
         return (rho / R) ** 2
-    return s.beam_radial_cdf(rho) / s.beam_radial_cdf(R)
+    sigma = s.sigma_mids_out[k]
+    return s.beam_radial_cdf(rho, sigma) / s.beam_radial_cdf(R, sigma)
 
 
 def _total(s, axes):
@@ -277,7 +279,7 @@ def test_radius_and_azimuth(sampled):
         R = round(s.radius_mids_out[k], SDEF_RADIUS_DECIMALS)
         rho = sampled["rho"][in_bin]
         assert np.all(rho <= R * (1 + 1e-9)), f"{sampled['name']}: outside the beam radius"
-        fraction = radial_fraction(s, rho, R)
+        fraction = radial_fraction(s, rho, R, k)
         assert_mean_matches(fraction, 0.5, 1 / 12, f"{sampled['name']}: radius, bin {k}")
     n = len(sampled["rho"])
     for key in ("across_unit", "u_across_unit"):

@@ -8,7 +8,7 @@ from regression_cases import BE, LI7, LIBRARIES
 
 from beamtarget import BeamTarget, Region, load_input
 from beamtarget.cli import InputError
-from beamtarget.straggling import AngularDiffusion, RangeTable, _slowed, energy_variance
+from beamtarget.straggling import DirectionSpread, RangeTable, _slowed, energy_variance
 from beamtarget.units import KEV, MEV, MILLIAMPERE
 
 LIB_BE = str(LIBRARIES / "ENDF-B-VIII.1")
@@ -21,6 +21,17 @@ MCNP_SPREADS = {
            (0.15, 10.0574, 185.31, 1.697), (0.2, 5.8677, 308.02, 2.454)],
     "Li": [(2e-4, 2.4882, 2.62, 0.110), (5e-4, 2.4699, 4.22, 0.189), (1e-3, 2.4393, 5.99, 0.283)],
 }  # fmt: skip
+
+
+# MCNP 6.3 (400000 protons, as above): the angles [deg] that hold 50%, 90%, and 99% of the beam
+MCNP_ANGLES = [
+    (2e-4, 0.130, 0.285, 0.662),
+    (5e-4, 0.223, 0.462, 1.069),
+    (1e-3, 0.333, 0.681, 1.531),
+]
+# MCNP 6.3 (150000 protons, 18 MeV in beryllium): the radii [cm] that hold 50% and 90% of the beam,
+# which starts on the axis
+MCNP_RADII = [(0.1, 0.00114, 0.00230), (0.15, 0.00237, 0.00470), (0.2, 0.00404, 0.00807)]
 
 
 def protons(material, energy, length, straggling=True, **kw):
@@ -76,6 +87,55 @@ def test_spreads_agree_with_mcnp(name, beryllium):
         assert 0.85 * angle < sigma < 1.02 * angle
 
 
+def test_wide_angles_agree_with_mcnp():
+    """The whole distribution of the beam's direction agrees with MCNP's, its tail too: the angle
+    that holds 99% of the beam is twice that of a Gaussian of the same middle."""
+    source = protons(LI7, 2.5, 1e-3)
+    beam = source.occupancy
+    edges = np.append(np.linspace(0, 12, 1201), np.linspace(13, 180, 60))
+    spread = DirectionSpread(edges)
+    for depth, *angles in MCNP_ANGLES:
+        mean = np.interp(depth, source.x_grid, source.beam_energy_grid)
+        cell = np.argmin(np.abs(beam.energy - mean))
+        ahead = spread.matrix(beam.scattering[cell], beam.screening[cell])[:, 0]
+        found = np.interp([0.5, 0.9, 0.99], np.cumsum(ahead), edges[1:])
+        assert found == pytest.approx(angles, rel=0.05)
+        gaussian = np.degrees(np.sqrt(-2 * np.log(0.01) * beam.angle_variance[cell]))
+        assert found[2] > 1.8 * gaussian
+
+
+def test_sideways_spread_agrees_with_mcnp(beryllium):
+    source = beryllium[1]
+    for depth, half, most in MCNP_RADII:
+        sigma = np.sqrt(np.interp(depth, source.x_grid, source.occupancy.sideways_variance))
+        assert sigma * np.sqrt(2 * np.log(2)) == pytest.approx(half, rel=0.08)
+        assert sigma * np.sqrt(2 * np.log(10)) == pytest.approx(most, rel=0.13)
+
+
+@pytest.mark.parametrize("wobble", [None, 0.5])
+def test_scattering_widens_the_beam(wobble):
+    """Scattering adds its variance to a uniform beam's and to a Gaussian one's, and the wall
+    takes what it spreads that far; a beam's own maximum radius grows with it."""
+    gas = dict(divergence=[0.0], wall_radius=50.0)
+    plain, spread = (make_source(straggling=s, **gas) for s in (False, True))
+    added = spread.occupancy.sideways_variance
+    assert added[0] == 0 and np.all(np.diff(added) > 0)
+    assert spread.radius_grid**2 == pytest.approx(plain.radius_grid**2 + 4 * added)
+    round_beam = gas | dict(
+        beam_radius_entry=None, beam_sigma=0.3, beam_wobble_radius=wobble, straggling=True
+    )
+    free = make_source(**round_beam, beam_max_radius=1.0)
+    assert free.sigma_grid**2 == pytest.approx(0.09 + added)
+    assert np.all(free.scrape_grid == 0) and np.all(np.diff(free.radius_grid[1:]) > 0)
+    walled = make_source(**round_beam | dict(wall_radius=2.0))
+    inside = walled.beam_radial_cdf(2.0, walled.sigma_grid[-1])
+    assert 1 - walled.scrape_grid[-1] == pytest.approx(inside, rel=1e-3)
+    assert walled.yield_total < free.yield_total
+    for correlated in (False, True):  # MCNP5 stops at longer lines
+        lines = free.get_mcnp_sdef(correlated=correlated).splitlines()
+        assert all(len(x) <= 80 for x in lines if not x.startswith("c"))
+
+
 def test_energy_spread_matches_a_random_walk(beryllium):
     """The spread over depth is that of particles followed one by one with the same stopping
     power and energy variance."""
@@ -127,11 +187,11 @@ def test_direction_diffusion(width):
     """Diffusion on the sphere conserves particles, leaves an isotropic source alone, and
     lowers the mean cosine by exp(-variance)."""
     edges = np.linspace(0, 180, int(180 / width) + 1)
-    diffusion = AngularDiffusion(edges)
+    diffusion = DirectionSpread(edges)
     middle = np.radians((edges[1:] + edges[:-1]) / 2)
     size = -np.diff(np.cos(np.radians(edges)))
     variance = np.radians(12.0) ** 2
-    matrix = diffusion.matrix(variance)
+    matrix = diffusion.matrix(variance=variance)
     assert matrix.sum(axis=0) == pytest.approx(1, abs=1e-9)
     assert matrix @ size == pytest.approx(size, rel=1e-9)
     ahead = size * np.exp(5 * np.cos(middle))
@@ -152,8 +212,8 @@ def test_divergence_tilts_the_directions():
 
 
 def test_isotropic_mesh_and_outputs(tmp_path):
-    source = make_source(straggling=True, angle_bin_width=180.0)
-    assert source.yield_total == pytest.approx(make_source().yield_total, rel=2e-3)
+    source = make_source(straggling=True, angle_bin_width=180.0, wall_radius=50.0)
+    assert source.yield_total == pytest.approx(make_source(wall_radius=50.0).yield_total, rel=2e-3)
     assert not channel_warnings(source)
     source.write_hdf5(tmp_path / "source.h5")
     with h5py.File(tmp_path / "source.h5") as f:

@@ -121,7 +121,10 @@ class SdefCard:
             return " ".join(f"{v + 0.0:.12g}" for v in p)  # + 0.0 turns -0.0 into 0
 
         # The radius varies along the beam if it diverges or a narrower wall scrapes it
-        divergent = np.ptp(self.radius_mids_out) > 0
+        gaussian = self.beam_profile == "gaussian"
+        divergent = np.ptp(self.radius_mids_out) > 0 or (
+            gaussian and np.ptp(self.sigma_mids_out) > 0  # Spread sideways by scattering
+        )
         isotropic = self.angle_bin_width == 180
         dashed_line = "c " + "-" * 78 + "\n"
 
@@ -217,14 +220,14 @@ class SdefCard:
 
         # Radial distribution: uniform in area out to the beam edge radius of each bin, or for
         # a Gaussian beam the Gaussian cut off there (a density, interpolated linearly)
-        gaussian = self.beam_profile == "gaussian"
-
         s += "c\n"
         if gaussian:
             wobble = self.beam_wobble_radius or 0.0
+            grown = self.sigma_mids_out[-1]
             s += (
-                f"  sc3   Radial distribution: Gaussian, sigma = {self.beam_sigma:.6g} cm"
-                + (f", wobbled at {wobble:.6g} cm" if wobble else "")
+                f"  sc3   Radius: Gaussian, sigma = {self.beam_sigma:.5g}"
+                + (f" - {grown:.4g} cm" if grown > self.beam_sigma else " cm")
+                + (f", wobbled at {wobble:.5g} cm" if wobble else "")
                 + ", cut off\n"
             )
         else:
@@ -234,8 +237,9 @@ class SdefCard:
             smids = self.scrape_mids_out[::-1] if reverse_x else self.scrape_mids_out
             s += "  ds3 S" + _format_values(101 + np.arange(len(rmids)), "3d", 18) + "\n"
             s += "c\n"
-            for i, (r, scraped) in enumerate(zip(rmids, smids)):
-                text = self._sdef_radial(101 + i, r)
+            sigmas = self._radial_sigmas()[:: -1 if reverse_x else 1]
+            for i, (r, scraped, sigma) in enumerate(zip(rmids, smids, sigmas)):
+                text = self._sdef_radial(101 + i, r, sigma)
                 if scraped > 0:  # After the first line, which is short enough for the comment
                     first, _, rest = text.partition("\n")
                     text = f"{first}  $ ({scraped * 100:.2f}% scraped)" + (
@@ -243,7 +247,7 @@ class SdefCard:
                     )
                 s += text + "\n"
         else:
-            s += self._sdef_radial(3, self.radius_mids_out[0]) + "\n"
+            s += self._sdef_radial(3, self.radius_mids_out[0], self._radial_sigmas()[0]) + "\n"
         s += "c\n"
         s += dashed_line
 
@@ -285,15 +289,22 @@ class SdefCard:
 
         return s
 
-    def _sdef_radial(self, sid, r):
+    def _radial_sigmas(self):
+        """The standard deviation [cm] of a Gaussian beam over each output position bin; 0 for a
+        uniform beam."""
+        if self.beam_profile == "gaussian":
+            return self.sigma_mids_out
+        return np.zeros(self.position_bins_total)
+
+    def _sdef_radial(self, sid, r, sigma):
         """Return distribution sid, of the radius: uniform in area out to the beam edge radius r
-        [cm], or for a Gaussian beam the Gaussian cut off there (a density, interpolated
-        linearly)."""
+        [cm], or for a Gaussian beam the Gaussian of standard deviation sigma [cm] cut off there
+        (a density, interpolated linearly)."""
         # The edge radius to SDEF_RADIUS_DECIMALS decimal places, without trailing zeros
         edge = f"{r:.{SDEF_RADIUS_DECIMALS}f}".rstrip("0").rstrip(".")
         if self.beam_profile != "gaussian":
             return f"  si{sid:<3d} 0 {edge}"
-        radii, density = gaussian_radial_table(self.beam_sigma, r, self.beam_wobble_radius or 0)
+        radii, density = gaussian_radial_table(sigma, r, self.beam_wobble_radius or 0)
         # The radii are evenly spaced from 0 to the edge: MCNP's "ni" fills them in
         text = f"  si{sid:<3d} A 0 {len(radii) - 2}i {edge}"
         return text + f"\n  sp{sid:<3d}" + _format_values(density / density.max(), ".5e", 6)
@@ -342,7 +353,8 @@ class SdefCard:
         angles = np.flatnonzero(np.any(joint > 0, 0))[::-1]  # From 180 degrees
         isotropic = self.num_angle_bins_out == 1
         edges = np.round(self.radius_mids_out[bins], SDEF_RADIUS_DECIMALS)
-        radii, radius_of = np.unique(edges, return_inverse=True)
+        edges = np.column_stack((edges, self._radial_sigmas()[bins]))
+        radii, radius_of = np.unique(edges, axis=0, return_inverse=True)
         fixed = 5 + len(bins) + (0 if isotropic else len(angles))
         fixed += len(radii) if len(radii) > 1 else 0
         count = min((MAX_DISTRIBUTION - fixed) // len(angles), len(bins))
@@ -390,7 +402,7 @@ class SdefCard:
                 4, "Radius: the beam radius in the position bin", rad0 + radius_of[k]
             )
         else:
-            s += "c\n  sc4   Radial distribution\n" + self._sdef_radial(4, radii[0]) + "\n"
+            s += "c\n  sc4   Radial distribution\n" + self._sdef_radial(4, *radii[0]) + "\n"
         s += "c\n" + dependent(
             5, "Energy: the zone and angle bin", erg0 + zones[k] * len(angles) + a
         )
@@ -412,8 +424,8 @@ class SdefCard:
                 s += f"  sp{dir0 + i:<3d} 0 1\n"
         if len(radii) > 1:
             s += "c\nc     Beam radii\nc\n"
-            for i, r in enumerate(radii):
-                s += self._sdef_radial(rad0 + i, r) + "\n"
+            for i, (r, sigma) in enumerate(radii):
+                s += self._sdef_radial(rad0 + i, r, sigma) + "\n"
         s += "c\n" + dashed_line
         s += "c\nc     Energy distributions of each zone along the beam and angle bin\nc\n"
         for z in range(zone_count):

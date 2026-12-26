@@ -7,7 +7,7 @@ import numpy as np
 
 from .nuclear import BEAMS, bin_two_body, legendre_cumulative, nuclear_mass, two_body_energy_range
 from .parallel import in_parallel
-from .straggling import AngularDiffusion
+from .straggling import DirectionSpread
 from .units import MEV
 
 logger = logging.getLogger(__name__)
@@ -99,9 +99,9 @@ class Spectra:
         position bins. With it, there is one per output position bin and energy cell of the
         beam (see straggling.Occupancy). The spread of the beam's direction (scattering, and
         the divergence div of a uniform beam, whose directions fill a disc of radius div:
-        a variance of div^2/4) differs between them, so each is shared between two of a set
-        of spreads (linearly in the variance, which keeps the variance), each with its own
-        row, and finish spreads the emission angles (see straggling.AngularDiffusion).
+        a variance of div^2/4) differs between them. Each is shared between two of a set of
+        amounts of scattering (linearly), each with its own row, and finish spreads the
+        emission angles (see straggling.DirectionSpread).
         """
         num_internal = len(self.dx)
         output_rows = self._output_position_index()
@@ -126,39 +126,42 @@ class Spectra:
         weight = np.bincount(place, weight, minlength=len(key))
         row, cell = key // cells, key % cells
         divergence = self.divergence_mids[self.out_grid_inds[:-1]]
-        variance = occupancy.angle_variance[cell] + divergence[row] ** 2 / 4
+        scattering = occupancy.scattering[cell]
 
-        # The spreads: 0, then growing by ANGLE_SPREAD_RATIO from a fraction of a bin
-        smallest = (ANGLE_SPREAD_START * np.radians(self.angle_bin_width)) ** 2
+        # The amounts of scattering (chi_c^2): 0, then growing by the square of
+        # ANGLE_SPREAD_RATIO, from one that spreads the direction by a fraction of a bin (its
+        # variance is several times chi_c^2)
+        smallest = (ANGLE_SPREAD_START * np.radians(self.angle_bin_width)) ** 2 / 5
         if self.num_angle_bins_out == 1 or len(key) == 0:
             spreads = np.zeros(1)
         else:
-            top = max(variance.max(), smallest)
+            top = max(scattering.max(), smallest)
             count = int(np.ceil(np.log(top / smallest) / np.log(ANGLE_SPREAD_RATIO**2))) + 1
             spreads = np.append(0.0, smallest * ANGLE_SPREAD_RATIO ** (2 * np.arange(count)))
         n = len(spreads)
+        screening = np.interp(spreads, occupancy.scattering, occupancy.screening)
         if n == 1:
             index, coef, node = np.arange(len(key)), weight, np.zeros(len(key), dtype=int)
         else:
-            i = np.clip(np.searchsorted(spreads, variance, side="right") - 1, 0, n - 2)
-            t = np.clip((variance - spreads[i]) / (spreads[i + 1] - spreads[i]), 0, 1)
+            i = np.clip(np.searchsorted(spreads, scattering, side="right") - 1, 0, n - 2)
+            t = np.clip((scattering - spreads[i]) / (spreads[i + 1] - spreads[i]), 0, 1)
             index = np.tile(np.arange(len(key)), 2)
             coef = np.concatenate((weight * (1 - t), weight * t))
             node = np.concatenate((i, i + 1))
         used = coef > 0
         index, coef, node = index[used], coef[used], node[used]
         pairs, rows = np.unique(row[index] * n + node, return_inverse=True)
-        diffusion = AngularDiffusion(self.angle_grid_out) if n > 1 else None
+        directions = DirectionSpread(self.angle_grid_out) if n > 1 else None
+        tilts, tilt = np.unique(divergence[pairs // n] ** 2 / 4, return_inverse=True)
 
         def finish(spectra, sigma):
             out = np.zeros((self.position_bins_total, *spectra.shape[1:]))
-            for j in range(n):
-                here = np.flatnonzero(pairs % n == j)
-                if len(here) == 0:
-                    continue
+            for j, d in np.unique(np.column_stack((pairs % n, tilt)), axis=0):
+                here = np.flatnonzero((pairs % n == j) & (tilt == d))
                 part = spectra[here]
-                if spreads[j] > 0:
-                    part = np.einsum("ab,rbe->rae", diffusion.matrix(spreads[j]), part)
+                if n > 1 and (spreads[j] > 0 or tilts[d] > 0):
+                    matrix = directions.matrix(spreads[j], screening[j], tilts[d])
+                    part = np.einsum("ab,rbe->rae", matrix, part)
                 np.add.at(out, pairs[here] // n, part)
             sigma_cells = np.zeros(cells)  # One value per cell, whatever its row
             sigma_cells[cell[index]] = sigma
@@ -295,6 +298,9 @@ class Spectra:
             if not group:
                 continue
             binned = {}  # Lab-frame tables binned on this mesh, shared by the beam energies
+            # Only if all of this target is in solids, as its regions share these spectra
+            region = np.repeat(np.arange(self.num_regions), self.position_bins_internal)
+            solid = bool(np.all(self.solid[region[self.target_density_mids[rxn] > 0]]))
 
             def spectrum_at(energy, group=group, binned=binned):
                 return production.lab_spectrum(
@@ -305,6 +311,7 @@ class Spectra:
                     two_body=False,
                     laws=group,
                     cache=binned,
+                    solid=solid,
                 )
 
             spectra, sigma = self._interpolated_spectra(

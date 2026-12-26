@@ -15,7 +15,7 @@ from .version import CODE_URL, get_code_version
 SUMMARY_LINE_LENGTH = 100
 
 # Version of the HDF5 output layout; increase it whenever the layout changes
-HDF5_FORMAT_VERSION = 16
+HDF5_FORMAT_VERSION = 17
 
 # Nuclides with less than this fraction of the total activity at every time are left out of
 # summary.toml (source.h5 has them all)
@@ -232,6 +232,12 @@ class Results:
              "beam current, averaged over each position bin"),
             ("angle_grid", self.angle_grid_out, "deg", "emission angle mesh, from the beam direction"),
         ]  # fmt: skip
+        if self.beam_profile == "gaussian":
+            datasets.append(
+                ("beam_sigma_mids", *self.in_units(self.sigma_mids_out, "radius"),
+                 "standard deviation of the Gaussian beam across it, before any cut, over each "
+                 "position bin")
+            )  # fmt: skip
         if self.straggling:
             sigma, unit = self.in_units(self.beam_energy_sigma_out, "beam_energy")
             datasets += [

@@ -204,10 +204,13 @@ class Plots:
         wall_radius = self.in_units(self.wall_radius, "radius")[0]
         # The beam edge is drawn wider, under the wall, so that both show where they are equal
         if self.beam_profile == "gaussian":  # The edge: where the beam is cut off
-            sigma = self.in_units(self.beam_sigma, "radius")[0]
+            sigma = self.in_units(self.sigma_grid_out, "radius")[0]
             unit = _unit_label(L_unit)
             ax_radius.plot(x, radius, linewidth=4, alpha=0.6, label="Beam edge (cut off)")
-            ax_radius.axhline(sigma, color="C1", linestyle="--", label=f"σ = {sigma:.3g} {unit}")
+            label = f"σ = {sigma[0]:.3g} {unit}"
+            if sigma[-1] > sigma[0]:
+                label = f"σ = {sigma[0]:.3g} to {sigma[-1]:.3g} {unit}"
+            ax_radius.plot(x, sigma, color="C1", linestyle="--", label=label)
             if self.beam_wobble_radius:
                 wobble = self.in_units(self.beam_wobble_radius, "radius")[0]
                 ax_radius.axhline(

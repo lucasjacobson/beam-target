@@ -88,6 +88,9 @@ DEFAULT_DATA_DIR = os.path.join(CODE_DIR, "data")
 # A Gaussian beam with no wall or maximum radius to cut it off is cut off this many standard
 # deviations beyond its wobbling radius, where 1.5e-8 of it (with no wobble) is left out
 GAUSSIAN_EDGE_SIGMAS = 6.0
+# Standard deviations at which the part of a wobbled beam within a wall is calculated, when
+# scattering widens the beam
+SIGMA_NODES = 33
 # Position-mesh check (see check_position_mesh): warn if two-body lines move more than
 # MESH_LINE_SHIFT energy bins per internal step (median over their neutrons), or if the
 # yield's midpoint-rule error is more than MESH_YIELD_ERROR
@@ -837,6 +840,11 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         hollow one, with more of its current near the edge. Divergence is used as
         dr/dx = divergence [rad] (small-angle approximation) unless use_atan is True.
 
+        With straggling, scattering spreads the beam sideways too, with a variance v in each
+        direction (see straggling.py). A uniform beam is taken to stay uniform, with the radius
+        that gives the mean square distance from the axis: r^2 grows by 4 v. A Gaussian beam stays
+        Gaussian, and its sigma^2 grows by v.
+
         Sets the beam edge radius (m r: the edge of the part left) [cm] and scrape fraction
         on the internal and output meshes.
         """
@@ -856,6 +864,8 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
                 divergence_mids = self.divergence_mids
             steps = np.cumsum(divergence_mids * self.dx)
             free_radius = self.beam_radius_entry + np.append(0, steps)  # Without the walls [cm]
+            if self.occupancy is not None:
+                free_radius = np.sqrt(free_radius**2 + 4 * self.occupancy.sideways_variance)
             kept = np.minimum.accumulate(np.minimum(1.0, self.wall_grid / free_radius))
             self.scrape_grid = 1 - kept**2
             self.radius_grid = free_radius * kept
@@ -879,23 +889,42 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         self.scrape_grid_out = np.array(self.scrape_grid[self.out_grid_inds])
         self.radius_mids_out = np.sqrt(condense(rsq_mids))
         self.scrape_mids_out = condense(self.scrape_mids)
+        if self.beam_profile == "gaussian":  # The standard deviation over each output bin
+            square = self.sigma_grid**2
+            self.sigma_grid_out = self.sigma_grid[self.out_grid_inds]
+            self.sigma_mids_out = np.sqrt(condense((square[:-1] + square[1:]) / 2))
+            if self.occupancy is None:
+                self.sigma_mids_out[:] = self.beam_sigma  # Exactly
 
-    def beam_radial_cdf(self, r):
-        """The fraction of a Gaussian beam (beam_sigma, wobbled around beam_wobble_radius)
-        within radius r of the axis, before any cut: 1 - exp(-r^2 / (2 sigma^2)) with no
-        wobble, otherwise its radial density (gaussian_radial_density) integrated
-        numerically. Accepts np.inf."""
-        sigma, wobble = self.beam_sigma, self.beam_wobble_radius or 0.0
+    def beam_radial_cdf(self, r, sigma=None):
+        """The fraction of a Gaussian beam (standard deviation sigma, by default beam_sigma,
+        wobbled around beam_wobble_radius) within radius r of the axis, before any cut:
+        1 - exp(-r^2 / (2 sigma^2)) with no wobble, otherwise its radial density
+        (gaussian_radial_density) integrated numerically. Accepts np.inf."""
+        wobble = self.beam_wobble_radius or 0.0
+        sigma = self.beam_sigma if sigma is None else sigma
         r = np.asarray(r, dtype=float)
         if wobble == 0:
             return -np.expm1(-(r**2) / (2 * sigma**2))
-        if not hasattr(self, "_radial_cdf_table"):  # 100000 steps: within 1e-8
-            grid = np.linspace(0.0, wobble + 12 * sigma, 100001)
-            f = gaussian_radial_density(grid, sigma, wobble)
-            cdf = np.concatenate(([0.0], np.cumsum((f[:-1] + f[1:]) / 2 * np.diff(grid))))
-            self._radial_cdf_table = (grid, cdf / cdf[-1])
-        grid, cdf = self._radial_cdf_table
-        return np.interp(r, grid, cdf, right=1.0)
+        grid = np.linspace(0.0, wobble + 12 * sigma, 100001)  # 100000 steps: within 1e-8
+        f = gaussian_radial_density(grid, sigma, wobble)
+        cdf = np.concatenate(([0.0], np.cumsum((f[:-1] + f[1:]) / 2 * np.diff(grid))))
+        return np.interp(r, grid, cdf / cdf[-1], right=1.0)
+
+    def _beam_within(self, cut, sigma):
+        """beam_radial_cdf at each radius of cut, for a beam with each standard deviation of
+        sigma (arrays of one length; few different radii). With a wobble, it is interpolated
+        between SIGMA_NODES standard deviations."""
+        out = np.empty(len(cut))
+        for radius in np.unique(cut):
+            here = cut == radius
+            own = sigma[here]
+            if not self.beam_wobble_radius:
+                out[here] = -np.expm1(-(radius**2) / (2 * own**2))
+                continue
+            nodes = np.unique(np.linspace(own.min(), own.max(), SIGMA_NODES))
+            out[here] = np.interp(own, nodes, [self.beam_radial_cdf(radius, s) for s in nodes])
+        return out
 
     def _gaussian_scraping(self, wall_mids):
         """Scraping of a Gaussian beam (beam_sigma, wobbled around beam_wobble_radius), which
@@ -908,18 +937,33 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         The beam edge radius (radius_grid), where the neutrons are made, is that cut-off
         radius from the entry point on (with the first wall there, not as the beam enters),
         or GAUSSIAN_EDGE_SIGMAS standard deviations beyond the wobbling radius where nothing
-        cuts the beam."""
-        sigma, wobble = self.beam_sigma, self.beam_wobble_radius or 0.0
+        cuts the beam. With straggling the standard deviation (sigma_grid) grows along the beam,
+        and the beam's own maximum radius with it, so that it still holds all of the beam."""
+        wobble = self.beam_wobble_radius or 0.0
+        sigma = np.full(len(wall_mids) + 1, self.beam_sigma)
+        if self.occupancy is not None:
+            sigma = np.sqrt(sigma**2 + self.occupancy.sideways_variance)
+        self.sigma_grid = sigma
         top = np.inf if self.beam_max_radius is None else self.beam_max_radius
         whole = self.beam_radial_cdf(top)
-        cut = np.minimum.accumulate(np.append(np.inf, wall_mids))  # Narrowest wall so far
-        cut = np.minimum(cut, top)
-        self.scrape_grid = 1 - self.beam_radial_cdf(cut) / whole
-        self.scrape_grid[cut >= top] = 0.0  # Exactly
-        edge = np.minimum(cut[1:], wobble + GAUSSIAN_EDGE_SIGMAS * sigma)
+        center = wobble if top > wobble else 0.0
+        top = center + (top - center) * sigma / self.beam_sigma
+        wall = np.minimum.accumulate(np.append(np.inf, wall_mids))  # Narrowest wall so far
+
+        def left(wall, sigma, top):
+            """The fraction of the beam within the wall: all of it if that is beyond its own
+            maximum radius."""
+            return np.where(wall >= top, 1.0, np.minimum(self._beam_within(wall, sigma) / whole, 1))
+
+        kept = np.minimum.accumulate(left(wall, sigma, top))
+        self.scrape_grid = 1 - kept
+        edge = np.minimum(np.minimum(wall, top), wobble + GAUSSIAN_EDGE_SIGMAS * sigma)[1:]
         self.radius_grid = np.append(edge[0], edge)
-        cut_mid = np.minimum(cut[:-1], wall_mids)  # At the middle of each step
-        self.kept_step_mids = self.beam_radial_cdf(cut_mid) / whole
+        # At the middle of each step
+        wall_mid = np.minimum(wall[:-1], wall_mids)
+        self.kept_step_mids = np.minimum(
+            kept[:-1], left(wall_mid, (sigma[:-1] + sigma[1:]) / 2, (top[:-1] + top[1:]) / 2)
+        )
 
     def calculate_attenuation(self):
         """Work out how much of the beam is lost to nuclear reactions on the way.

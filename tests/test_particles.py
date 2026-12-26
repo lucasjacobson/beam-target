@@ -482,6 +482,41 @@ def test_recoil_is_only_used_where_it_is_known():
     assert speeds(107, 1.5)[0] == 0 and speeds(107, 1.5)[1] > 0
 
 
+def test_long_lived_lines_come_from_nuclei_at_rest():
+    """16O at 6.13 MeV lives 27 ps, long enough to stop in a solid: its line, from (p,p') or a lumped
+    channel, is then at its own energy at every angle, and in a gas it is shifted. The
+    others of the same channel (here 6.9 MeV) are not affected."""
+    x = ParticleProduction(BE9, "photon")
+    x.target, x.awr = (8, 16), 15.8575
+    none = np.zeros(0)
+    lines = _Continuum(np.array([6.1299, 6.9171]), np.array([0.7, 0.3]), 1, "isotropic",
+                       np.zeros((2, 0)))  # fmt: skip
+    dist = _Continuum(none, none, 1, "isotropic", np.zeros((0, 0)), lines)
+
+    class Channel(_Channel):
+        def production(self, E):
+            return 2.0
+
+        def mixture(self, E):
+            return [(1.0, dist, 1.0)]
+
+    angles, edges = np.linspace(0, 180, 7), np.arange(0, 8.0001, 0.02)
+    for mt in (103, 5, 4):  # (p,p') and a lumped channel can leave 16O; (p,n) leaves 16F
+        x.channels = [Channel(mt, 1, None, None, "cm", None, None, False)]
+        gas, total = x.lab_spectrum(18.0, angles, edges)
+        solid, same = x.lab_spectrum(18.0, angles, edges, solid=True)
+        assert total == same == pytest.approx(2.0) and solid.sum() == pytest.approx(2.0)
+        still = solid[:, 306]
+        if mt != 4:
+            assert still.sum() == pytest.approx(1.4)
+            sizes = -np.diff(np.cos(np.radians(angles))) / 2
+            assert still == pytest.approx(1.4 * sizes)
+            assert np.all(gas[[0, -1], 306] < 0.1 * still[[0, -1]])  # Shifted away
+            assert solid[:, 325:].sum() == pytest.approx(gas[:, 325:].sum(), rel=0.02)
+        else:
+            assert np.array_equal(solid, gas)
+
+
 @pytest.mark.parametrize("E", [0.1, 5.0, 20.0])
 def test_capture_photon_follows_the_kinematics(E):
     """T(p,g)4He: one photon per capture, at the energy of the two-body kinematics (the file's

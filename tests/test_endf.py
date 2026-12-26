@@ -527,6 +527,23 @@ def test_lab_tables_bin_smoothly_at_any_angle_bin(angle_bin_width, fendl):
     assert np.all(np.abs(per_sr[1:-1] / neighbors - 1) < 0.03)
 
 
+def test_deuterons_on_beryllium_against_meadows(fendl):
+    """Neutrons at 0 degrees from 7 MeV deuterons on thick beryllium, per sr and uC (Meadows,
+    ANL/NDM-124, 4% systematic uncertainty): FENDL-3.2c agrees above 2 MeV, and gives too few below
+    (see the data README)."""
+    be = Material("Be", "solid", atoms={"Be": 1}, density=1.848)
+    s = BeamTarget(
+        name="be", regions=[Region(be, 0.05, wall_radius=10.0, position_bins=10)],
+        beam_energy_entry=7 * MEV, beam_current=1e-6, beam_radius_entry=0.1, angle_bin_width=3.0,
+        energy_bin_width=20 * KEV, beam="deuteron", nuclear_data=[str(fendl)],
+    )  # fmt: skip
+    ahead = np.append(0, np.cumsum(s.neutrons["d9Be_xn"].sum(axis=0)[0])) / s.solid_angles_out[0]
+    edges = np.array([0.0594, 0.4996, 1.0005, 1.9793, 3.1680, 20.0]) * MEV
+    below = np.interp(edges, s.neutron_energy_grid["d9Be_xn"], ahead)
+    measured = np.array([0.226, 0.387, 0.897, 1.107, 2.043]) * 1e9  # The five add up to 4.66e9
+    assert np.diff(below) / measured == pytest.approx([0.77, 0.64, 0.73, 0.94, 1.07], abs=0.02)
+
+
 def test_deuterons_with_lab_tables_match_mcnp(fendl):
     """FENDL-3.2c's d + 9Be (JENDL/DEU-2020) is given as lab-frame tables (LAW=7)."""
     s = thick_be("deuteron", 18, ["drosg", fendl], length=0.5)

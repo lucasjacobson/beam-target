@@ -176,7 +176,8 @@ def test_example_cases_show_their_features(example_sources):
     assert list(s["p_Be_photons"].beam_energy_grid) == list(s["p_Be_thick"].beam_energy_grid)
     assert s["DT50_srim"].stopping_power == "srim"
     assert s["DT50_straggling"].straggling and not s["DT50"].straggling
-    assert s["DT50_straggling"].yield_total == pytest.approx(s["DT50"].yield_total, rel=2e-3)
+    # The scattered beam reaches the wall, late in the chamber
+    assert 0.94 < s["DT50_straggling"].yield_total / s["DT50"].yield_total < 0.97
     assert 3.3 * KEV < s["DT50_straggling"].beam_energy_sigma_out.max() < 3.7 * KEV
     assert list(s["p_Li_isotopes"].isotope_rates) == [(4, 7, 0)]
     assert s["DT50_beam_stops"].beam_energy_grid[-1] == 0

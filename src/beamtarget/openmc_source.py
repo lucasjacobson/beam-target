@@ -216,7 +216,7 @@ def get_openmc_sources(path, direction=None, entry_position=None, backstop_posit
     - space: a cylinder along the beam axis, from the start to the end of the position bin,
       out to the beam edge radius over the bin (radius_mids, as in the SDEF card): uniform in
       area for a uniform beam, or for a Gaussian beam (beam_profile "gaussian") the round
-      Gaussian of standard deviation beam_sigma, wobbled around a circle of radius
+      Gaussian of standard deviation beam_sigma_mids, wobbled around a circle of radius
       beam_wobble_radius, cut off at that edge, tabulated by gaussian_radial_table.
     - angle: uniform in the cosine of the emission angle from the beam direction over the
       angle bin, and uniform in azimuth.
@@ -270,7 +270,10 @@ def get_openmc_sources(path, direction=None, entry_position=None, backstop_posit
         profile = str(hf.attrs.get("beam_profile", "uniform"))
         if profile == "gaussian":  # Its standard deviation and wobbling radius [cm]
             to_cm = TO_CM_OR_EV[str(hf.attrs["beam_sigma_units"])]  # Units of both
-            sigma = hf.attrs["beam_sigma"] * to_cm
+            if "beam_sigma_mids" in hf:  # In each position bin: scattering may widen the beam
+                sigma = _read(hf, "beam_sigma_mids")
+            else:  # Before format 17
+                sigma = np.full(len(radius), hf.attrs["beam_sigma"] * to_cm)
             wobble = hf.attrs.get("beam_wobble_radius", 0.0) * to_cm  # Before format 13: 0
         cosines = np.cos(np.radians(hf["angle_grid"][()]))  # Decreasing
         particle = str(hf.attrs.get("particle", "neutron"))  # Before format 14: neutrons
@@ -302,7 +305,7 @@ def get_openmc_sources(path, direction=None, entry_position=None, backstop_posit
     sources = []
     for i in range(len(x_grid) - 1):
         if profile == "gaussian":  # The Gaussian cut off at the beam edge (the wall)
-            r_table, density = gaussian_radial_table(sigma, radius[i], wobble)
+            r_table, density = gaussian_radial_table(sigma[i], radius[i], wobble)
             r = openmc.stats.Tabular(r_table, density, interpolation="linear-linear")
         else:
             r = openmc.stats.PowerLaw(a=0.0, b=radius[i], n=1)  # Uniform in area
