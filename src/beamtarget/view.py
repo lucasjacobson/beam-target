@@ -20,7 +20,8 @@ from .plots import ALL_REACTIONS, _plot_label, sum_on_common_grid, surface_densi
 def read_surfaces(path, reactions=None, energy=None):
     """Return [(title, angles, energies, density, unit)] for the reactions in a source.h5 (all,
     or those named), for the web page (see webview.py), with the particle energies in the file's unit;
-    energy = (low, high), in that unit, keeps only that range. "all" names the sum over the
+    energy = (low, high), in that unit, keeps only that range (by default, the energies where the
+    surface is drawn: see plots.surface_density). "all" names the sum over the
     reactions, which comes last by default when there are several."""
     with h5py.File(path, "r") as f:
         name = f.attrs.get("name", path)
@@ -45,13 +46,17 @@ def read_surfaces(path, reactions=None, energy=None):
                 unit = str(grids[0].attrs.get("units", "MeV"))
                 by_angle = [np.sum(f[f"{particle}s_{r}"][()], 0) for r in present]
                 grid, total = sum_on_common_grid([g[()] for g in grids], by_angle)
-                angles, energies, density = surface_density(f["angle_grid"][()], grid, total[None])
+                angles, energies, density = surface_density(
+                    f["angle_grid"][()], grid, total[None], trim=energy is None
+                )
                 label = all_label
             else:
                 data = f[f"{particle}s_{rxn}"]
                 grid = f[f"{particle}_energy_grid_{rxn}"]
                 unit = str(grid.attrs.get("units", "MeV"))
-                angles, energies, density = surface_density(f["angle_grid"][()], grid[()], data[()])
+                angles, energies, density = surface_density(
+                    f["angle_grid"][()], grid[()], data[()], trim=energy is None
+                )
                 label = _plot_label(str(data.attrs.get("reaction", rxn)))
             if energy is not None:
                 keep = (energies >= energy[0]) & (energies <= energy[1])

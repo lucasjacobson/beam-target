@@ -1,9 +1,10 @@
 """The surface viewer (python -m beamtarget.view)."""
 
+import numpy as np
 import pytest
 from conftest import make_source
 
-from beamtarget import view
+from beamtarget import plots, view
 
 
 @pytest.fixture(scope="module")
@@ -24,6 +25,23 @@ def test_read_surfaces(source_h5):
     assert title.endswith("(test)") and unit == "MeV"
     assert density.shape == (len(angles), len(energies))
     assert 14.0 <= energies.min() and energies.max() <= 15.0
+
+
+def test_energies_end_where_the_surface_does():
+    """A weak tail does not stretch the energy axis: it ends one cell past the last height that
+    does not round to zero, and the cells kept are not averaged as if the tail were there."""
+    angles, energies = np.linspace(0, 180, 5), np.linspace(0, 100, 1001)
+    neutrons = np.full((1, 4, 1000), 1e-7)
+    neutrons[0, :, 30:35] = 1.0
+    neutrons[0, :, 40] = 1e-3  # Past a gap, but drawn
+    _, kept, density = plots.surface_density(angles, energies, neutrons)
+    assert kept == pytest.approx(np.arange(29, 42) / 10 + 0.05)
+    assert density.shape == (4, 13) and np.all(density > 0)
+    _, whole, _ = plots.surface_density(angles, energies, neutrons, trim=False)
+    assert whole[0] < 0.5 and whole[-1] > 99.5
+    # At the end of the mesh there is no cell more to keep
+    _, kept, _ = plots.surface_density(angles, energies[:36], neutrons[:, :, :35])
+    assert kept[-1] == pytest.approx(3.45)
 
 
 def test_unknown_reaction_or_empty_range(source_h5):
@@ -90,7 +108,6 @@ def test_web_page_by_default(source_h5, monkeypatch):
 def test_all_reactions_is_their_sum(source_h5):
     """The "all" surface holds every reaction's neutrons, on one energy mesh."""
     import h5py
-    import numpy as np
 
     ((_, angles, energies, density, _),) = view.read_surfaces(source_h5, ["all"])
     with h5py.File(source_h5) as f:

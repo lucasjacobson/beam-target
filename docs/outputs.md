@@ -247,6 +247,9 @@ surface with a linear vertical axis, for each reaction and (if there are several
 them together, which it shows first. Open it in a web browser: drag to turn it, right-drag to
 move it, scroll to zoom, and point at the surface to read a value. Its controls set the
 colormap, the light (direction, height, fill light, gloss, and shadows), and the vertical
-scale, and save the view as a PNG. The page holds its own data and three.js
+scale, and save the view as a PNG. The energy axis covers where the surface is drawn: heights
+below 5×10⁻⁶ of the peak count as zero, and energies with nothing higher are left off either end.
+The page holds its own data and three.js
 (about 1 MB), so it works without an internet connection. `python -m beamtarget.view
-<case>/source.h5` writes it again from source.h5 and opens it.
+<case>/source.h5` writes it again from source.h5 and opens it; `--energy LOW HIGH` sets the
+energies shown.

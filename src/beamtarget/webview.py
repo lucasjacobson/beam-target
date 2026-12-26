@@ -18,7 +18,7 @@ import h5py
 import numpy as np
 
 from .nuclear import PARTICLES
-from .plots import ALL_REACTIONS
+from .plots import ALL_REACTIONS, SURFACE_HEIGHT_DECIMALS
 from .view import read_surfaces
 
 TEMPLATE = Path(__file__).with_name("web") / "surface.html"
@@ -45,7 +45,6 @@ COLORMAPS = {
 }
 DEFAULT_COLORMAP = "Spectral (reversed)"
 COLORMAP_SAMPLES = 256
-HEIGHT_DECIMALS = 5  # Heights are stored as fractions of the peak, rounded to this
 
 
 def _label_html(label):
@@ -81,7 +80,9 @@ def surface_page(path, reactions=None, energy=None):
         label, _, rest = title.partition(f" {particle.name} energy against emission angle (")
         name = rest.rstrip(")") or name
         top = float(np.max(density))
-        heights = np.round(density / top, HEIGHT_DECIMALS) if top > 0 else np.zeros_like(density)
+        heights = (
+            np.round(density / top, SURFACE_HEIGHT_DECIMALS) if top > 0 else np.zeros_like(density)
+        )
         entries.append(
             {
                 "key": "all" if label == ALL_REACTIONS[1] else _label_text(label),

@@ -10,6 +10,9 @@ from .units import to_internal
 
 # Most energy cells in a surface plot (see surface_density)
 SURFACE_MAX_CELLS = 300
+# Heights in a surface plot are fractions of the peak, rounded to this many decimals: what rounds
+# to zero is not drawn
+SURFACE_HEIGHT_DECIMALS = 5
 
 
 def _unit_label(unit):
@@ -71,10 +74,12 @@ def sum_on_common_grid(grids, values):
     return np.arange(lo, hi + 1) * width, total
 
 
-def surface_density(angle_grid, energy_grid, neutrons):
+def surface_density(angle_grid, energy_grid, neutrons, trim=True):
     """Return (angles, energies, density) for a surface plot of a reaction's neutrons: the
     angle and energy bin middles [deg, and the unit of energy_grid] and the neutrons per unit
-    energy and solid angle [n/(s sr) per that unit], over the energies the reaction gives.
+    energy and solid angle [n/(s sr) per that unit]. The energies are those the reaction gives, or,
+    if trim is True, those where the surface is drawn (see SURFACE_HEIGHT_DECIMALS) and one cell
+    more at each end, where it comes down to zero.
 
     neutrons is the reaction's (position, angle, energy) array [n/s] on the meshes
     angle_grid [deg] and energy_grid (in any unit). At most SURFACE_MAX_CELLS energy cells are kept:
@@ -88,6 +93,10 @@ def surface_density(angle_grid, energy_grid, neutrons):
     density = by_angle / solid_angles[:, None] / np.diff(energy_grid)[None, :]
     filled = np.flatnonzero(np.sum(by_angle, 0))
     lo, hi = (filled[0], filled[-1] + 1) if len(filled) else (0, by_angle.shape[1])
+    if trim and len(filled):
+        heights = np.round(np.max(density, axis=0) / np.max(density), SURFACE_HEIGHT_DECIMALS)
+        drawn = np.flatnonzero(heights)
+        lo, hi = max(drawn[0] - 1, 0), min(drawn[-1] + 2, by_angle.shape[1])
     density = density[:, lo:hi]
     energies = ((energy_grid[:-1] + energy_grid[1:]) / 2)[lo:hi]
     group = int(np.ceil(density.shape[1] / SURFACE_MAX_CELLS))
