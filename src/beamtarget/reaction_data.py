@@ -394,6 +394,8 @@ class ReactionData:
         the beam's energies at entry and at the end of the target, or an evaluation passed over
         for that (see select_reactions)."""
         E, E_end = self.beam_energy_entry / MEV, self.beam_energy_grid[-1] / MEV
+        if self.beam_energy_distribution is not None:
+            E_end = min(E_end, self.beam_energy_distribution.low / MEV)
         messages = []
         for reaction in self.reactions.values():
             if not isinstance(reaction, EndfReaction):

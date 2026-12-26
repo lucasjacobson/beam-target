@@ -70,10 +70,17 @@ def parse_nuclide(name):
 
 
 def read_cross_section(path):
-    """Read a table of cross sections: the beam energy [MeV] and the cross section [mb] at the
-    start of each line, separated by spaces, tabs, commas, or semicolons. Further columns (such as
-    uncertainties), blank lines, comments (#), and header lines before the first numbers are
-    skipped. Returns (energies [MeV], cross sections [b])."""
+    """Read a table of cross sections (see read_table): the beam energy [MeV] and the cross
+    section [mb]. Returns (energies [MeV], cross sections [b])."""
+    E, sigma = read_table(path, "cross section", " [mb]")
+    return E, sigma / 1000
+
+
+def read_table(path, what, unit=""):
+    """Read a table of values (what, for messages, in unit) against energy: the energy [MeV] and
+    the value at the start of each line, separated by spaces, tabs, commas, or semicolons. Further
+    columns (such as uncertainties), blank lines, comments (#), and header lines before the first
+    numbers are skipped. Returns (energies [MeV], values)."""
     points = []
     with open(path, encoding="utf-8-sig") as f:
         for number, line in enumerate(f, 1):
@@ -85,17 +92,17 @@ def read_cross_section(path):
             except (ValueError, IndexError):
                 if points:
                     raise ValueError(
-                        f"{path}, line {number}: expected an energy [MeV] and a cross section "
-                        f"[mb], got {line.strip()!r}"
+                        f"{path}, line {number}: expected an energy [MeV] and a {what}"
+                        f"{unit}, got {line.strip()!r}"
                     ) from None
     if len(points) < 2:
-        raise ValueError(f"{path}: needs at least two lines of energy [MeV], cross section [mb]")
-    E, sigma = np.array(points).T
+        raise ValueError(f"{path}: needs at least two lines of energy [MeV], {what}{unit}")
+    E, values = np.array(points).T
     if not (np.all(np.isfinite(points)) and np.all(np.diff(E) > 0) and E[0] >= 0):
         raise ValueError(f"{path}: the energies must increase from line to line")
-    if np.any(sigma < 0) or not np.any(sigma > 0):
-        raise ValueError(f"{path}: the cross sections must not be negative, or all zero")
-    return E, sigma / 1000
+    if np.any(values < 0) or not np.any(values > 0):
+        raise ValueError(f"{path}: the {what}s must not be negative, or all zero")
+    return E, values
 
 
 def replace_cross_section(sigmas, nuclide, sigma):

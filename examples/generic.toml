@@ -276,6 +276,13 @@ stopping_power = "srim"
 energy_straggling = false  # the spread of the energy
 scattering        = false  # the spread of the direction and width
 
+# A beam with a distribution of energies, here uniform from 0 to 300 keV; { file = "energies.txt" }
+# takes any other from a file, with an energy [MeV] and a relative intensity per unit energy on each
+# line. The source is stored in single precision (about 7 digits), for a smaller source.h5.
+[cases.DT50_energy_range]
+beam_energy_entry = { min = "0 keV", max = "300 keV" }
+single_precision  = true
+
 # Isotope production: the rate at which each nuclide is made in the target, here 7Be in lithium
 # (summary.toml lists them). With the built-in data only the neutron-producing reactions count,
 # and warnings say so; give an evaluated library (nuclear_data) for the rest.

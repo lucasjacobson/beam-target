@@ -33,6 +33,8 @@ beam                = "deuteron"
 # "deuteron", "triton", "helion", or "alpha"
 particle            = "neutron"
 regions             = ["chamber"]
+# Beam energy at entry. For a uniform distribution of energies: { min = "0 keV", max = "300 keV" };
+# for any other: { file = "energies.txt" }, with an energy [MeV] and a relative intensity per line
 beam_energy_entry   = "300 keV"
 beam_current        = "50 mA"
 beam_radius_entry   = "0.2 cm"  # beam radius at entry
@@ -42,5 +44,6 @@ stopping_power      = "icru49"  # "icru49" (ICRU Report 49, open data) or "srim"
 energy_straggling   = true    # the beam's energy spreads as it slows down
 scattering          = true    # multiple scattering spreads the beam's direction and widens it
 isotopes            = false   # true: calculate the rate at which each isotope is made in the target
+single_precision    = false   # true: store the source in source.h5 with 7 digits (a smaller file)
 beam_direction      = "-z"    # beam direction in MCNP and OpenMC: -x, +x, -y, +y, -z, or +z
 backstop_position   = ["0 cm", "0 cm", "0 cm"]  # where the beam reaches the backstop

@@ -191,7 +191,15 @@ class Plots:
         (ax_energy, ax_radius), (ax_current, ax_power) = axes
 
         E_grid, E_unit = self.in_units(self.beam_energy_grid_out, "beam_energy")
-        ax_energy.plot(x, E_grid)
+        if self.beam_energy_distribution is None:
+            ax_energy.plot(x, E_grid)
+        else:
+            ax_energy.plot(x, E_grid, label="Highest (without straggling)")
+            mean = self.in_units(self.beam_energy_mean_out, "beam_energy")[0]
+            ax_energy.plot(
+                (x[:-1] + x[1:]) / 2, mean, linestyle="--", label="Mean of those still moving"
+            )
+            ax_energy.legend(loc="best")
         ax_energy.set_ylabel(f"Beam energy [{E_unit}]")
         ax_energy.set_ylim(bottom=0)
 

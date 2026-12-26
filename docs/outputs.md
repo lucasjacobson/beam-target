@@ -73,12 +73,13 @@ hold one value per bin.
 | `beam_energy_mids`, `radius_mids`, `scrape_mids`, `current_mids` | The same per position bin, as used in the SDEF card and `axial_profile.txt` |
 | `angle_grid` | Emission-angle mesh [deg] |
 | `beam_sigma_mids` | For a Gaussian beam: its standard deviation across it over each position bin, before the walls cut it off (since `format_version` 17). It grows along the beam with the divergence, and with scattering unless that is `false` |
-| `beam_energy_sigma_mids`, `beam_angle_sigma_mids` | Unless `energy_straggling` and `scattering` are both `false`: the standard deviations of the beam's energy, and of its direction [deg] in each plane (its divergence included), over each position bin. `beam_energy_grid` stays the energy without straggling. (Since `format_version` 18, `inputs` holds the two settings in place of `straggling`) |
+| `beam_energy_mean_mids` | For a beam with a distribution of energies only: the mean energy of the particles still moving in each position bin (since `format_version` 19). `beam_energy_grid` and `beam_energy_mids` are then those of the highest energy, and `inputs` has `beam_energy_mean`, and the distribution in `beam_energy_distribution` and `beam_intensity` |
+| `beam_energy_sigma_mids`, `beam_angle_sigma_mids` | Unless `energy_straggling` and `scattering` are both `false` and the beam enters with one energy: the standard deviations of the beam's energy, and of its direction [deg] in each plane (its divergence included), over each position bin. `beam_energy_grid` stays the energy without straggling. (Since `format_version` 18, `inputs` holds the two settings in place of `straggling`) |
 | `isotope_rates` | With `isotopes` only: the rate at which each nuclide is made [atoms/s] in each position bin, shape `(nuclides, len(x_grid) - 1)`; attributes `nuclides` (names, such as `99mTc`) and `dimensions` |
 | `activities` | With `irradiation_time` only: the activity of each radioactive nuclide [Bq] at each time in each position bin, shape `(nuclides, times, len(x_grid) - 1)`; attributes `nuclides` and `dimensions` (since `format_version` 16) |
 | `activity_times` | With `irradiation_time` only: those times, after the end of the irradiation: 0, then the `cooling_times` |
 | `neutron_energy_grid_<rxn>` | Neutron energy mesh of each reaction |
-| `neutrons_<rxn>` | Neutrons emitted [n/s] in each (position, angle, energy) bin, shape `(len(x_grid) - 1, len(angle_grid) - 1, len(neutron_energy_grid_<rxn>) - 1)`; attributes `dimensions` (the axes), `reaction` (such as `D(d,n)3He`), and `data` (the nuclear data used) |
+| `neutrons_<rxn>` | Neutrons emitted [n/s] in each (position, angle, energy) bin, shape `(len(x_grid) - 1, len(angle_grid) - 1, len(neutron_energy_grid_<rxn>) - 1)`; attributes `dimensions` (the axes), `reaction` (such as `D(d,n)3He`), and `data` (the nuclear data used). With `single_precision = true` they are stored as 32-bit numbers (about 7 digits) in place of 64-bit ones, for a smaller file; everything else stays in double precision |
 
 | Group | Contents |
 |---|---|

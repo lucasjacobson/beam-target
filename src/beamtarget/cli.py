@@ -20,13 +20,15 @@ from pathlib import Path
 import numpy as np
 
 from .config import DROSG, ConfigError, load_config, resolve_nuclear_data
+from .isotopes import read_table
 from .material import PHASES, POSITION_SUBSTEPS, Material, Region
 from .nuclear import BEAM_NAMES, BEAMS, PARTICLES, beam_key
 from .parallel import set_parallel
 from .sdef import SDEF_DIRECTIONS, TooManyDistributions
 from .slowing import STOPPING_POWERS
 from .source import BeamTarget
-from .units import DEFAULT_UNITS, from_internal, parse, to_internal, units_of
+from .straggling import EnergyDistribution
+from .units import DEFAULT_UNITS, MEV, from_internal, parse, to_internal, units_of
 from .units import example as example_of
 from .version import CODE_URL, get_code_version
 from .webview import write_surface_page
@@ -65,7 +67,9 @@ POSITION = Measure("length", None, example="0 cm")
 # from [defaults].
 CASE_SETTINGS = {
     "regions": list,  # The regions the beam passes through, in order (see REGION_SETTINGS)
-    "beam_energy_entry": BEAM_ENERGY,  # Beam energy where it enters the first region
+    # Beam energy where it enters the first region, or a table for a distribution of energies
+    # (see _read_beam_energies)
+    "beam_energy_entry": BEAM_ENERGY,
     "angle_bin_width": ANGLE_BIN,  # Width of the emission-angle bins (output mesh)
     # Width of the neutron energy bins (output mesh), or a table with one for each particle
     "energy_bin_width": NEUTRON_ENERGY,
@@ -113,6 +117,9 @@ OPTIONAL_CASE_SETTINGS = {
     # Whether to write source_correlated.sdef too, an SDEF card that keeps how the angles and
     # energies change along the beam, by using the source time (see SdefCard._sdef_correlated)
     "mcnp_correlated": True,
+    # Whether to store the tables of the source in source.h5 in single precision (about 7 digits),
+    # which makes the file smaller. The calculation is in double precision
+    "single_precision": False,
     # For a Gaussian beam (beam_sigma), RADIUS values: the radius of the circle its center is
     # wobbled around, and its own outer radius (all of the current within it)
     "beam_wobble_radius": None,
@@ -355,6 +362,39 @@ def _particle_bin_width(where, widths, particle):
     return widths[particle]
 
 
+def _read_beam_energies(where, table, input_path, units):
+    """Read a beam_energy_entry given as a table, for a beam with a distribution of energies:
+    { min = "0 MeV", max = "18 MeV" }, a uniform one, or { file = "energies.txt" }, a file of
+    energies [MeV] and relative intensities per unit energy, linear between them (relative to the
+    input file's directory). Returns its (energies, intensities), in eV; the unit goes in units
+    (see _read_measure)."""
+    here = f"{where} beam_energy_entry"
+    _check_keys(here, table, ["min", "max", "file"])
+    if set(table) == {"file"}:
+        _check_type(here, "file", table["file"], str)
+        path = os.path.join(os.path.dirname(os.path.abspath(input_path)), table["file"])
+        try:
+            E, intensity = read_table(path, "relative intensity")
+            distribution = EnergyDistribution(E * MEV, intensity)
+        except (OSError, ValueError) as e:
+            raise InputError(f"{here}: {e}") from None
+        units.setdefault("beam_energy", "MeV")
+    elif set(table) == {"min", "max"}:
+        # The unit of the results is that of max (min may be 0 in any)
+        high = _read_measure(here, "max", table["max"], BEAM_ENERGY, units)
+        low = _read_measure(here, "min", table["min"], BEAM_ENERGY)
+        if not 0 <= low < high:
+            raise InputError(f"{here}: min must be 0 or more, and below max")
+        distribution = EnergyDistribution([low, high], [1, 1])
+    else:
+        raise InputError(
+            f'{here} must be an energy, such as "280 keV", or for a distribution of energies '
+            f'{{ min = "0 MeV", max = "18 MeV" }} (uniform) or {{ file = "energies.txt" }}, '
+            f"got {table!r}"
+        )
+    return distribution.energies, distribution.intensities
+
+
 def _read_nuclear_data(where, entries, input_path, config):
     """Check a nuclear_data list (None: the configuration's default) and return the entries
     to give BeamTarget: "drosg" and library names (from the configuration) as they are,
@@ -422,7 +462,8 @@ def load_input(path):
     (without name; values in the code's units, and the units of the results in units),
     "particles", None or, if the case gives a list of particles, {particle: the keyword
     arguments that replace those in source} ("source" is that of the first),
-    "beam_direction", the beam direction in MCNP and OpenMC, "mcnp_correlated", and
+    "beam_direction", the beam direction in MCNP and OpenMC, "mcnp_correlated",
+    "single_precision", and
     "entry_position" and "backstop_position" (one of them None, or both for the default
     placement).
     """
@@ -475,16 +516,23 @@ def load_input(path):
         particles = _read_particles(where, s["particle"])
         widths = [_particle_bin_width(where, s["energy_bin_width"], p) for p in particles]
         s["energy_bin_width"] = widths[0]
-        for key, expected in CASE_SETTINGS.items():
+        units = {}  # Of the results: the first the case uses for each kind of value
+        energies = None
+        if isinstance(s["beam_energy_entry"], dict):
+            energies = _read_beam_energies(where, s["beam_energy_entry"], path, units)
+        single = {
+            k: v for k, v in CASE_SETTINGS.items() if not (energies and k == "beam_energy_entry")
+        }
+        for key, expected in single.items():
             _check_type(where, key, s[key], expected)
         _check_type(where, "position_substeps", s["position_substeps"], int)
-        # The units of the results: the first the case uses for each kind of value
-        units = {}
         measured = {
             key: _read_measure(where, key, s[key], measure, units)
-            for key, measure in CASE_SETTINGS.items()
+            for key, measure in single.items()
             if isinstance(measure, Measure)
         }
+        if energies:
+            measured["beam_energy_entry"] = float(energies[0][-1])
 
         given = [key for key in BEAM_SETTINGS if key in s]
         if len(given) > 1:  # The case's own setting overrides the other from [defaults]
@@ -559,7 +607,8 @@ def load_input(path):
                 f"{where}: stopping_power must be one of {', '.join(STOPPING_POWERS)}, "
                 f"got {s['stopping_power']!r}"
             )
-        for key in ("energy_straggling", "scattering", "isotopes", "mcnp_correlated"):
+        for key in ("energy_straggling", "scattering", "isotopes", "mcnp_correlated",
+                    "single_precision"):  # fmt: skip
             _check_type(where, key, s[key], bool)
         irradiation = None
         if s["irradiation_time"] is not None:
@@ -592,6 +641,7 @@ def load_input(path):
                 "beam": s["beam"],
                 "particle": particles[0],
                 "beam_energy_entry": measured["beam_energy_entry"],
+                "beam_energy_distribution": energies,
                 "beam_current": rate["beam_current"],
                 "yield_total": rate["yield_total"],
                 "beam_radius_entry": beam_shape["beam_radius_entry"],
@@ -620,6 +670,7 @@ def load_input(path):
             },
             "beam_direction": s["beam_direction"],
             "mcnp_correlated": s["mcnp_correlated"],
+            "single_precision": s["single_precision"],
             **positions,
             "particles": by_particle if isinstance(s["particle"], list) else None,
         }
@@ -747,6 +798,7 @@ def _run_particle(name, settings, output_dir, input_file, name_width, plots):
     unit = s["units"].get("beam_energy", DEFAULT_UNITS["beam_energy"])
     logger.debug(
         f"{name}: starting: {BEAMS[beam_key(s['beam'])].description} beam, "
+        f"{'' if s['beam_energy_distribution'] is None else 'up to '}"
         f"{from_internal(s['beam_energy_entry'], unit):g} {unit}, {beam}, "
         f"{len(s['regions'])} region(s), "
         f"last {s['regions'][-1].material.name}, stopping power {s['stopping_power']}"
@@ -758,7 +810,10 @@ def _run_particle(name, settings, output_dir, input_file, name_width, plots):
     entry, backstop = source.sdef_positions(
         direction, settings["entry_position"], settings["backstop_position"]
     )
-    source.write_hdf5(os.path.join(case_dir, "source.h5"), run_info, direction, entry)
+    source.write_hdf5(
+        os.path.join(case_dir, "source.h5"), run_info, direction, entry,
+        single_precision=settings["single_precision"],
+    )  # fmt: skip
     emits = source.yield_total > 0
     if emits:
         write_openmc_module(case_dir)

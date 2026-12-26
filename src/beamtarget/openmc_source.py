@@ -280,7 +280,7 @@ def get_openmc_sources(path, direction=None, entry_position=None, backstop_posit
         prefix = f"{particle}s_"
         reactions = sorted(key.removeprefix(prefix) for key in hf if key.startswith(prefix))
         energy_grids = {rxn: _read(hf, f"{particle}_energy_grid_{rxn}") for rxn in reactions}  # eV
-        emitted = {rxn: hf[prefix + rxn][()] for rxn in reactions}  # 1/s
+        emitted = {rxn: hf[prefix + rxn].astype(float)[()] for rxn in reactions}  # 1/s
         case_direction = str(hf.attrs["direction"])
         case_entry = np.array(hf.attrs["entry_position"], dtype=float)
 

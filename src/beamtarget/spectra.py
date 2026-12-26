@@ -125,7 +125,16 @@ class Spectra:
         weight = np.bincount(place, weight, minlength=len(key))
         row, cell = key // cells, key % cells
         direction_variance = self.direction_variance_mids[self.out_grid_inds[:-1]]
-        scattering = occupancy.scattering[cell]
+        if not (self.energy_straggling or self.scattering):  # Only a distribution of energies
+            direction_variance = np.zeros_like(direction_variance)
+        if occupancy.per_entry:  # The scattering depends on the depth too
+            scattering, entry_screening = (
+                np.bincount(place, path * values[use], minlength=len(key))
+                / np.bincount(place, path, minlength=len(key))
+                for values in (occupancy.scattering, occupancy.screening)
+            )
+        else:
+            scattering = occupancy.scattering[cell]
 
         # The amounts of scattering (chi_c^2): 0, then growing by the square of
         # ANGLE_SPREAD_RATIO, from one that spreads the direction by a fraction of a bin (its
@@ -138,7 +147,11 @@ class Spectra:
             count = int(np.ceil(np.log(top / smallest) / np.log(ANGLE_SPREAD_RATIO**2))) + 1
             spreads = np.append(0.0, smallest * ANGLE_SPREAD_RATIO ** (2 * np.arange(count)))
         n = len(spreads)
-        screening = np.interp(spreads, occupancy.scattering, occupancy.screening)
+        if occupancy.per_entry:
+            order = np.argsort(scattering)
+            screening = np.interp(spreads, scattering[order], entry_screening[order])
+        else:
+            screening = np.interp(spreads, occupancy.scattering, occupancy.screening)
         if n == 1:
             index, coef, node = np.arange(len(key)), weight, np.zeros(len(key), dtype=int)
         else:

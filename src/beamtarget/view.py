@@ -44,7 +44,7 @@ def read_surfaces(path, reactions=None, energy=None):
             if rxn == key:
                 grids = [f[f"{particle}_energy_grid_{r}"] for r in present]
                 unit = str(grids[0].attrs.get("units", "MeV"))
-                by_angle = [np.sum(f[f"{particle}s_{r}"][()], 0) for r in present]
+                by_angle = [np.sum(f[f"{particle}s_{r}"].astype(float)[()], 0) for r in present]
                 grid, total = sum_on_common_grid([g[()] for g in grids], by_angle)
                 angles, energies, density = surface_density(
                     f["angle_grid"][()], grid, total[None], trim=energy is None
@@ -55,7 +55,7 @@ def read_surfaces(path, reactions=None, energy=None):
                 grid = f[f"{particle}_energy_grid_{rxn}"]
                 unit = str(grid.attrs.get("units", "MeV"))
                 angles, energies, density = surface_density(
-                    f["angle_grid"][()], grid[()], data[()], trim=energy is None
+                    f["angle_grid"][()], grid[()], data.astype(float)[()], trim=energy is None
                 )
                 label = _plot_label(str(data.attrs.get("reaction", rxn)))
             if energy is not None:

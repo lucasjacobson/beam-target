@@ -15,7 +15,7 @@ from .version import CODE_URL, get_code_version
 SUMMARY_LINE_LENGTH = 100
 
 # Version of the HDF5 output layout; increase it whenever the layout changes
-HDF5_FORMAT_VERSION = 18
+HDF5_FORMAT_VERSION = 19
 
 # Nuclides with less than this fraction of the total activity at every time are left out of
 # summary.toml (source.h5 has them all)
@@ -113,6 +113,16 @@ class Results:
             E, unit = self.in_units(self.beam_energy_backstop, "beam_energy")
             requested = [("beam_energy_backstop", E, f"{unit}, requested")]
         E_entry, E_unit = self.in_units(self.beam_energy_entry, "beam_energy")
+        distribution = []
+        if self.beam_energy_distribution is not None:
+            energies = self.in_units(self.beam_energy_distribution.energies, "beam_energy")[0]
+            given = self.beam_energy_distribution.intensities
+            distribution = [
+                ("beam_energy_mean", self.in_units(self.beam_energy_mean, "beam_energy")[0],
+                 f"{E_unit}, mean of the energies the beam enters with"),
+                ("beam_energy_distribution", energies, f"{E_unit}, linear between"),
+                ("beam_intensity", given / given.max(), "relative, per unit energy, at each"),
+            ]  # fmt: skip
         current, I_unit = self.in_units(self.beam_current, "current")
         pressure, P_unit = self.in_units(self.pressure, "pressure")
         temperature, T_unit = self.in_units(self.temperature, "temperature")
@@ -123,7 +133,8 @@ class Results:
             [
                 ("beam", BEAMS[self.beam].description, "beam particle"),
                 ("particle", self.particle.name, "emitted particle"),
-                ("beam_energy_entry", E_entry, E_unit),
+                ("beam_energy_entry", E_entry, E_unit + (", the highest" if distribution else "")),
+                *distribution,
                 (
                     "beam_current",
                     current,
@@ -198,15 +209,17 @@ class Results:
         )
 
     def write_hdf5(
-        self, path, run_info=None, direction="-z", entry_position=None, backstop_position=None
-    ):
+        self, path, run_info=None, direction="-z", entry_position=None, backstop_position=None,
+        single_precision=False,
+    ):  # fmt: skip
         """Write the source on the output mesh to an HDF5 file at path.
 
         The layout is described in docs/outputs.md; the file's format_version
         (HDF5_FORMAT_VERSION) is increased whenever it changes. direction, entry_position, and
         backstop_position record where the source is placed (see sdef_positions; read by
         openmc_source.get_openmc_sources), and run_info adds file attributes, such as the input
-        file.
+        file. With single_precision, the tables of the source (position, angle, energy) are stored
+        as 32-bit numbers.
         """
         entry, backstop = self.sdef_positions(direction, entry_position, backstop_position)
         _make_parent_dir(path)
@@ -239,7 +252,12 @@ class Results:
                  "standard deviation of the Gaussian beam across it, before any cut, over each "
                  "position bin")
             )  # fmt: skip
-        if self.energy_straggling or self.scattering:
+        if self.beam_energy_distribution is not None:
+            datasets.append(
+                ("beam_energy_mean_mids", *self.in_units(self.beam_energy_mean_out, "beam_energy"),
+                 "mean energy of the beam particles still moving in each position bin")
+            )  # fmt: skip
+        if self.energy_straggling or self.scattering or self.beam_energy_distribution is not None:
             sigma, unit = self.in_units(self.beam_energy_sigma_out, "beam_energy")
             datasets += [
                 ("beam_energy_sigma_mids", sigma, unit,
@@ -264,8 +282,9 @@ class Results:
             grid, unit = self.in_units(self.neutron_energy_grid[rxn], "neutron_energy")
             datasets.append((f"{name}_energy_grid_{rxn}", grid, unit,
                              f"{name} energy mesh for {reaction.label}"))  # fmt: skip
+        table = np.float32 if single_precision else np.float64
         for rxn, reaction in self.reactions.items():
-            datasets.append((f"{name}s_{rxn}", self.neutrons[rxn], self.rate_unit,
+            datasets.append((f"{name}s_{rxn}", self.neutrons[rxn].astype(table), self.rate_unit,
                              f"{reaction.label} {name} emission rate in each (position, angle, "
                              "energy) cell"))  # fmt: skip
         with h5py.File(path, "w") as hf:
@@ -399,6 +418,7 @@ class Results:
             mean, unit = self.in_units(self.mean_neutron_energy(rxn), "neutron_energy")
             results.append((f"mean_{particle}_energy_{rxn}", mean, f"{unit}, over all angles"))
         region_ends = np.cumsum(self.position_bins_internal)
+        highest = "" if self.beam_energy_distribution is None else ", the highest"
         E_ends, E_unit = self.in_units(self.beam_energy_grid[region_ends], "beam_energy")
         current, I_unit = self.in_units(self.current_grid[-1], "current")
         power = {
@@ -414,8 +434,8 @@ class Results:
         W_unit = self.units["power"]
         results += [
             ("atom_density", self.atom_density_per_region, "atoms/cm3, in each region"),
-            ("beam_energy_region_end", E_ends, f"{E_unit}, at the end of each region"),
-            ("beam_energy_backstop", E_ends[-1], E_unit),
+            ("beam_energy_region_end", E_ends, f"{E_unit}{highest}, at the end of each region"),
+            ("beam_energy_backstop", E_ends[-1], E_unit + highest),
             (
                 "beam_radius_backstop",
                 self.in_units(self.radius_grid[-1], "radius")[0],
@@ -574,6 +594,7 @@ class Results:
             with open(os.path.join(directory, fname), "w", encoding="ascii", newline="\n") as w:
                 np.savetxt(w, np.column_stack(data), fmt="%13.6e", header=header, comments="#")
 
+        highest = "" if self.beam_energy_distribution is None else "highest "
         rxns = list(self.reactions)
         name, rate = self.particle.name, self.rate_unit
         Name = name.capitalize()
@@ -589,7 +610,7 @@ class Results:
             [
                 f"start of position bin [{L_unit}]",
                 f"end of position bin [{L_unit}]",
-                f"beam energy at the bin center [{E_unit}]",
+                f"{highest}beam energy at the bin center [{E_unit}]",
                 f"beam edge radius over the bin [{self.units['radius']}] (root mean square; "
                 "capped at the wall)",
                 "fraction of the beam scraped off, averaged over the bin",

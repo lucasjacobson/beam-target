@@ -116,6 +116,11 @@ setting. Values with units are written with them, such as `beam_energy_entry = "
 | Lengths, radii, and positions (`entry_position`, `backstop_position`, one unit per entry) | m, cm, mm, um, nm, in (or inch), ft |
 | Density | g/cm3, kg/m3, g/L |
 
+The beam can also enter with a distribution of energies: `beam_energy_entry = { min = "0 MeV",
+max = "18 MeV" }` is uniform between the two, and `{ file = "energies.txt" }` takes any other from a
+file, with an energy [MeV] and a relative intensity per unit energy on each line (linear between
+them). `beam_energy_backstop` is then that of the highest energy.
+
 A plain number is an error for all of these. Unit names are case-sensitive, and `µ` may be
 written for `u`. Only `yield_total` (in n/s) and counts (`position_bins`, `position_substeps`,
 and material compositions) are plain numbers. A case's results (summary, text files,
@@ -217,6 +222,12 @@ including:
   radius, and the beam particles move along the axis. For a Gaussian beam (`beam_sigma`) the
   divergence is 1 sigma instead, not the edge: how fast its standard deviation grows, and the spread
   of the directions in each plane. The same beam as a uniform one has half its divergence.
+- **A distribution of beam energies** gives the sum of beams of single energies: within 0.1% of the
+  yield for uniform distributions on thick beryllium, on a foil before it, and in D/T gas with no
+  losses to the walls. The losses to the walls and to nuclear reactions are averaged over the
+  energies at each depth, though slower particles scatter more: for 0 to 280 keV in a gas target
+  that loses 2% of the beam power to the wall, the yield is 0.4% low and the power on the wall 18%
+  high. The energies are taken to be the same all across the beam.
 - **Isotope production** counts only what the beam makes directly, as a rate [atoms/s] (for a
   radioactive nuclide also its saturation activity, in Bq, if nothing feeds it), with no reactions of
   neutrons or other secondary particles. The activity (`irradiation_time`) is for a constant beam current;

@@ -79,7 +79,7 @@ from .results import Results
 from .sdef import SdefCard
 from .slowing import SRIM_STOPPING_FILE, STOPPING_POWERS, read_srim_h5, slow_down
 from .spectra import Spectra
-from .straggling import Occupancy
+from .straggling import EnergyDistribution, Occupancy
 from .units import DEFAULT_UNITS, KEV, KILOWATT, MEV, MILLIAMPERE, quantity_of, unit_name
 from .version import CODE_DIR
 
@@ -163,6 +163,10 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         beam_energy_entry: Beam energy where the beam enters the first region [eV] (its
             kinetic energy, not per nucleon or per charge), which must be within the data of
             each reaction used (DROSG Legendre tables, or the top energy of an evaluation).
+        beam_energy_distribution: For a beam that enters with a distribution of energies, its
+            (energies [eV], relative intensities per unit energy): linear between the energies
+            and zero outside, so a uniform one is ([low, high], [1, 1]). beam_energy_entry is then
+            its highest energy, or None.
         beam_current: Beam current [A]; None to calculate it from yield_total.
         beam_radius_entry: Radius of a uniform beam where it enters the first region [cm];
             None for a Gaussian beam (beam_sigma).
@@ -247,6 +251,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         irradiation_time=None,
         cooling_times=(),
         isotope_cross_sections=None,
+        beam_energy_distribution=None,
     ):
         t0 = time.time()
 
@@ -269,7 +274,24 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
                 raise ValueError(f"{self.name}: unknown units {quantity} = {unit!r}")
             self.units[quantity] = unit_name(unit)
             self.units_given.add(quantity)
-        self.beam_energy_entry = float(beam_energy_entry)
+        # The energies the beam enters with: None if there is only one, beam_energy_entry
+        self.beam_energy_distribution = None
+        if beam_energy_distribution is not None:
+            try:
+                self.beam_energy_distribution = EnergyDistribution(*beam_energy_distribution)
+            except ValueError as e:
+                raise ValueError(f"{self.name}: beam_energy_distribution: {e}") from None
+            top = self.beam_energy_distribution.top
+            if beam_energy_entry is not None and not np.isclose(beam_energy_entry, top, rtol=1e-9):
+                raise ValueError(
+                    f"{self.name}: beam_energy_entry must be the highest energy of "
+                    f"beam_energy_distribution ({top / KEV:g} keV)"
+                )
+            beam_energy_entry = top
+        self.beam_energy_entry = float(beam_energy_entry)  # The highest
+        self.beam_energy_mean = self.beam_energy_entry
+        if self.beam_energy_distribution is not None:
+            self.beam_energy_mean = float(self.beam_energy_distribution.mean)
         self.beam_current = None if beam_current is None else float(beam_current)
         self.requested_yield_total = None if yield_total is None else float(yield_total)
         self.beam_current_calculated = self.beam_current is None
@@ -533,9 +555,9 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
 
     @property
     def beam_power_entry(self):
-        """Beam power entering the first region [W]: beam energy / charge times current
+        """Beam power entering the first region [W]: (mean) beam energy / charge times current
         (eV x A = W)."""
-        return self.beam_energy_entry / BEAMS[self.beam].charge * self.beam_current
+        return self.beam_energy_mean / BEAMS[self.beam].charge * self.beam_current
 
     def region_label(self, r):
         """Return "region <n>" for region index r, with its name or material in brackets."""
@@ -762,7 +784,8 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         """Slow the beam down through the regions.
 
         Sets self.beam_energy_grid, the beam energy at each internal grid point [eV], and its
-        midpoint and output-mesh versions (see slow_down).
+        midpoint and output-mesh versions (see slow_down). With a distribution of energies, that
+        is of the particles with the highest.
         """
         self.beam_energy_grid = self._slow_down_regions(
             self.beam_energy_entry,
@@ -779,20 +802,29 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         )
 
     def calculate_straggling(self):
-        """Spread the beam's energy and direction (see straggling.py), if either is on.
+        """Spread the beam's energy and direction (see straggling.py), if either is on, and
+        follow a beam with a distribution of energies.
 
         Sets self.occupancy (a straggling.Occupancy, or None), self.mean_energy_grid (the mean
         energy of the beam particles at each internal grid point [eV], those that have stopped
-        included; beam_energy_grid without energy straggling) and, with either, the standard
+        included; beam_energy_grid for one energy without energy straggling) and, with either, the standard
         deviations of the energy [eV] and projected direction [rad] of the particles still
-        moving in each output position bin (NaN where there are none).
+        moving in each output position bin (NaN where there are none), and their mean energy.
         """
         self.occupancy = None
         self.mean_energy_grid = self.beam_energy_grid
-        if not (self.energy_straggling or self.scattering):
+        entry = self.beam_energy_distribution
+        if entry is None and not (self.energy_straggling or self.scattering):
             return
         if self.beam_energy_entry <= max(E[0] for E, _ in self.stopping_per_region):
-            return  # Stopped as it enters, below the stopping-power table: nothing to spread
+            # Stopped as it enters, below the stopping-power table: nothing to spread
+            self.mean_energy_grid = self.beam_energy_grid * (
+                self.beam_energy_mean / self.beam_energy_entry
+            )
+            self.beam_energy_sigma_out, self.beam_angle_sigma_out, self.beam_energy_mean_out = (
+                np.full((3, self.position_bins_total), np.nan)
+            )
+            return
         occupancy = self.occupancy = Occupancy(
             self.beam,
             self.materials,
@@ -803,6 +835,12 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             self.beam_energy_grid,
             self.energy_straggling,
             self.scattering,
+            entry,
+            # Fine enough for the lines of two-body reactions to join up, and for cross sections
+            min(
+                max(self.energy_bin_width, self.beam_energy_entry / 1000),
+                self.beam_energy_entry / 200,
+            ),
         )
         # Energy lost in each step: the path in each energy cell times the stopping power
         k, m, path = occupancy.step, occupancy.cell, occupancy.path
@@ -815,20 +853,23 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             ]
         )
         lost = np.bincount(k, path * stopping_power[region[k], m], minlength=len(self.dx))
+        if entry is not None:
+            lost += occupancy.left_over
         total = np.sum(lost)
-        if self.beam_energy_grid[-1] == 0 or total > self.beam_energy_entry:
-            lost *= self.beam_energy_entry / total  # All of it, with what the table leaves out
-        self.mean_energy_grid = np.maximum(
-            self.beam_energy_entry - np.concatenate(([0.0], np.cumsum(lost))), 0.0
-        )
+        entered = self.beam_energy_mean
+        if self.beam_energy_grid[-1] == 0 or total > entered:
+            lost *= entered / total  # All of it, with what the table leaves out
+        self.mean_energy_grid = np.maximum(entered - np.concatenate(([0.0], np.cumsum(lost))), 0.0)
         # All stopped: what is left is rounding
         self.mean_energy_grid[self.mean_energy_grid < 1e-9 * self.beam_energy_entry] = 0.0
-        if not self.energy_straggling:
+        if entry is None and not self.energy_straggling:
             self.mean_energy_grid = self.beam_energy_grid  # Exactly
 
         rows = self._output_position_index()[k]
         energy = occupancy.energy[m]
-        angle = occupancy.angle_variance[m] + self.direction_variance_mids[k]
+        angle = occupancy.of_entries(occupancy.angle_variance)
+        if self.energy_straggling or self.scattering:
+            angle = angle + self.direction_variance_mids[k]
         with np.errstate(invalid="ignore", divide="ignore"):
             moving, mean, square, tilt = (
                 np.bincount(rows, path * f, minlength=self.position_bins_total)
@@ -838,6 +879,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
                 np.maximum(square / moving - (mean / moving) ** 2, 0)
             )
             self.beam_angle_sigma_out = np.sqrt(tilt / moving)
+            self.beam_energy_mean_out = mean / moving
 
     def calculate_scraping(self, use_atan=False):
         """Grow the beam radius with divergence and work out how much is scraped.
@@ -999,7 +1041,14 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             if self._is_endf(rxn):
                 sigma = reaction.production.nonelastic_cross_section(E) * 1e-24
                 if self.occupancy is not None:
-                    sigma = self.occupancy.per_step(sigma, len(self.dx)) / self.dx
+                    sigma = self.occupancy.per_step(sigma, len(self.dx))
+                    if self.beam_energy_distribution is None:
+                        sigma = sigma / self.dx
+                    else:  # Of the particles still moving: many may have stopped
+                        moving = self.occupancy.per_step(np.ones(len(E)), len(self.dx))
+                        sigma = np.divide(
+                            sigma, moving, out=np.zeros(len(moving)), where=moving > 0
+                        )
                 removal += self.target_density_mids[rxn] * sigma
         self.survival_grid = np.exp(-np.concatenate(([0.0], np.cumsum(removal * self.dx))))
         self.survival_mids = (self.survival_grid[:-1] + self.survival_grid[1:]) / 2
@@ -1175,6 +1224,8 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
 
                 # Stripes: how far each line moves across a step (median over its neutrons)
                 worst = 0.0
+                if self.beam_energy_distribution is not None:
+                    lines = []  # The energies are divided finely enough: see calculate_straggling
                 for masses, sigma in lines:
                     produced = weight * sigma
                     if np.sum(produced) <= 0:

@@ -119,6 +119,7 @@ EXAMPLE_CASES = [
     "DT50_wobbled",
     "DT50_srim",
     "DT50_no_spread",
+    "DT50_energy_range",
     "p_Li_isotopes",
     "DT50_beam_stops",
     "DT50_find_length",
