@@ -37,6 +37,9 @@ with V the variance of the projected direction. The path gets longer than the de
 about 1 + V, which is left out: 0.1% over the range of an 18 MeV proton in beryllium or a 300 keV
 deuteron in a D/T gas.
 
+Either part can be left out: the spread in energy, or the scattering (direction and sideways); see
+MODES.
+
 Energies are in eV here, as in source.py.
 """
 
@@ -47,6 +50,13 @@ import numpy as np
 
 from .nuclear import BEAMS
 
+# Values of the straggling setting: (energy spreads, scattering spreads direction and width)
+MODES = {
+    True: (True, True),
+    False: (False, False),
+    "energy": (True, False),
+    "scattering": (False, True),
+}
 E2 = 1.43996454e-7  # e^2 / (4 pi eps0) [eV cm]
 ELECTRON_MASS = 510998.95  # [eV]
 HBAR_C = 1.97326980e-5  # [eV cm]
@@ -58,6 +68,11 @@ RANGE_POINTS = 400
 ENTRY_NODES = 48
 # Occupancies below this share of a step are dropped
 SMALLEST_SHARE = 1e-9
+
+
+def is_mode(value):
+    """Whether value is one of MODES (1 and 0, which equal True and False, are not)."""
+    return isinstance(value, (bool, np.bool_, str)) and value in MODES
 
 
 def energy_variance(beam, Z, E):
@@ -215,9 +230,14 @@ class Occupancy:
         steps: Number of depth steps of each region.
         dx: Length [cm] of each depth step.
         energy_grid: The unstraggled beam energy [eV] at each end of the steps.
+        energy, scattering: Whether the beam's energy spreads, and whether scattering spreads its
+            direction and position.
     """
 
-    def __init__(self, beam, materials, atom_density, stopping, steps, dx, energy_grid):
+    def __init__(
+        self, beam, materials, atom_density, stopping, steps, dx, energy_grid,
+        energy=True, scattering=True,
+    ):  # fmt: skip
         E0 = energy_grid[0]
         tables = [
             RangeTable(beam, m, n, *s, E0) for m, n, s in zip(materials, atom_density, stopping)
@@ -241,6 +261,36 @@ class Occupancy:
         # The region whose material the unstraggled beam crosses each cell in
         cell_region = np.append(region_of, region_of[last])[np.minimum(np.arange(len(top)), last)]
 
+        if energy:
+            self._spread_energies(tables, steps, dx, first, E0, top, low)
+        else:
+            # Each step holds its own cell, and the one the beam stops in all the lower ones
+            m = np.arange(len(top) if len(mean) <= len(dx) else len(dx))
+            self.step, self.cell = np.minimum(m, last), m
+            stopping_in = [
+                tables[cell_region[i]].range_at(top[i]) - tables[cell_region[i]].range_at(low[i])
+                for i in m[last:]
+            ]
+            whole = last if len(mean) <= len(dx) else len(dx)
+            self.path = np.concatenate((dx[:whole], stopping_in[whole - last :]))
+
+        if scattering:
+            self.angle_variance, self.scattering, self.screening = self._scattering(
+                beam, materials, atom_density, tables, cell_region, top, low
+            )
+        else:
+            self.angle_variance, self.scattering, self.screening = np.zeros((3, len(top)))
+
+        # Of the beam's position across it, at each end of the depth steps [cm^2]
+        tilt = np.minimum(self.angle_variance, 1 / 3)  # That of any direction at all
+        tilt = tilt[np.minimum(np.arange(len(dx)), last)]
+        drift = np.concatenate(([0.0], np.cumsum(tilt * dx)))
+        self.sideways_variance = np.concatenate(
+            ([0.0], np.cumsum(2 * drift[:-1] * dx + tilt * dx**2))
+        )
+
+    def _spread_energies(self, tables, steps, dx, first, E0, top, low):
+        """Set step, cell and path for a beam whose energy spreads."""
         starts, share = np.array([E0]), np.ones(1)
         found = []
         for r, table in enumerate(tables):
@@ -266,18 +316,6 @@ class Occupancy:
             k, m = np.nonzero(out > SMALLEST_SHARE * np.diff(x)[:, None])
             found.append((k + first[r], m, out[k, m]))
         self.step, self.cell, self.path = (np.concatenate(a) for a in zip(*found))
-
-        self.angle_variance, self.scattering, self.screening = self._scattering(
-            beam, materials, atom_density, tables, cell_region, top, low
-        )
-
-        # Of the beam's position across it, at each end of the depth steps [cm^2]
-        tilt = np.minimum(self.angle_variance, 1 / 3)  # That of any direction at all
-        tilt = tilt[np.minimum(np.arange(len(dx)), last)]
-        drift = np.concatenate(([0.0], np.cumsum(tilt * dx)))
-        self.sideways_variance = np.concatenate(
-            ([0.0], np.cumsum(2 * drift[:-1] * dx + tilt * dx**2))
-        )
 
     def per_step(self, values, num_steps):
         """The sum over energy of path x values (one per energy cell) in each depth step."""

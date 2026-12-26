@@ -26,6 +26,7 @@ from .parallel import set_parallel
 from .sdef import SDEF_DIRECTIONS, TooManyDistributions
 from .slowing import STOPPING_POWERS
 from .source import BeamTarget
+from .straggling import is_mode
 from .units import DEFAULT_UNITS, from_internal, parse, to_internal, units_of
 from .units import example as example_of
 from .version import CODE_URL, get_code_version
@@ -118,7 +119,8 @@ OPTIONAL_CASE_SETTINGS = {
     "beam_wobble_radius": None,
     "beam_max_radius": None,
     "stopping_power": "icru49",  # Stopping-power set, see STOPPING_POWERS
-    # Whether the beam spreads in energy, direction, and width as it slows down (straggling.py)
+    # Whether the beam spreads in energy, direction, and width as it slows down: true, false,
+    # "energy" (only that), or "scattering" (only direction and width), see straggling.py
     "straggling": True,
     # Whether to calculate the rates at which nuclides are made in the target (isotopes.py)
     "isotopes": False,
@@ -557,7 +559,12 @@ def load_input(path):
                 f"{where}: stopping_power must be one of {', '.join(STOPPING_POWERS)}, "
                 f"got {s['stopping_power']!r}"
             )
-        for key in ("straggling", "isotopes", "mcnp_correlated"):
+        if not is_mode(s["straggling"]):
+            raise InputError(
+                f'{where}: straggling must be true, false, "energy", or "scattering", '
+                f"got {s['straggling']!r}"
+            )
+        for key in ("isotopes", "mcnp_correlated"):
             _check_type(where, key, s[key], bool)
         irradiation = None
         if s["irradiation_time"] is not None:

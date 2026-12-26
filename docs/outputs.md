@@ -72,8 +72,8 @@ hold one value per bin.
 | `beam_energy_grid`, `radius_grid`, `scrape_grid`, `current_grid` | Beam energy, edge radius, fraction scraped off, and current at each position grid point |
 | `beam_energy_mids`, `radius_mids`, `scrape_mids`, `current_mids` | The same per position bin, as used in the SDEF card and `axial_profile.txt` |
 | `angle_grid` | Emission-angle mesh [deg] |
-| `beam_sigma_mids` | For a Gaussian beam: its standard deviation across it over each position bin, before the walls cut it off (since `format_version` 17). With `straggling`, scattering makes it grow |
-| `beam_energy_sigma_mids`, `beam_angle_sigma_mids` | With `straggling` only: the standard deviations of the beam's energy, and of its direction [deg] in each plane (its divergence included), over each position bin. `beam_energy_grid` stays the energy without straggling |
+| `beam_sigma_mids` | For a Gaussian beam: its standard deviation across it over each position bin, before the walls cut it off (since `format_version` 17). Scattering makes it grow, unless `straggling` is `false` or `"energy"` |
+| `beam_energy_sigma_mids`, `beam_angle_sigma_mids` | Unless `straggling` is `false`: the standard deviations of the beam's energy, and of its direction [deg] in each plane (its divergence included), over each position bin. `beam_energy_grid` stays the energy without straggling |
 | `isotope_rates` | With `isotopes` only: the rate at which each nuclide is made [atoms/s] in each position bin, shape `(nuclides, len(x_grid) - 1)`; attributes `nuclides` (names, such as `99mTc`) and `dimensions` |
 | `activities` | With `irradiation_time` only: the activity of each radioactive nuclide [Bq] at each time in each position bin, shape `(nuclides, times, len(x_grid) - 1)`; attributes `nuclides` and `dimensions` (since `format_version` 16) |
 | `activity_times` | With `irradiation_time` only: those times, after the end of the irradiation: 0, then the `cooling_times` |

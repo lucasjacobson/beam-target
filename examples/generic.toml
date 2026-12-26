@@ -269,7 +269,8 @@ stopping_power = "srim"
 # No straggling. By default the beam's energy and direction spread as it slows down, in DT50 by up to
 # 3.5 keV and 6 degrees (1 sigma, in each plane), with its divergence added to the directions.
 # Scattering also widens the beam, so the wall takes more of it. Without all this, the yield is 5%
-# higher, and the spectra in each direction are less smooth.
+# higher, and the spectra in each direction are less smooth. "energy" keeps only the spread of the
+# energy, and "scattering" only that of the direction and width.
 [cases.DT50_no_straggling]
 straggling = false
 

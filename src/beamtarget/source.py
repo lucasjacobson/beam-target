@@ -79,7 +79,7 @@ from .results import Results
 from .sdef import SdefCard
 from .slowing import SRIM_STOPPING_FILE, STOPPING_POWERS, read_srim_h5, slow_down
 from .spectra import Spectra
-from .straggling import Occupancy
+from .straggling import MODES, Occupancy, is_mode
 from .units import DEFAULT_UNITS, KEV, KILOWATT, MEV, MILLIAMPERE, quantity_of, unit_name
 from .version import CODE_DIR
 
@@ -207,6 +207,8 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         straggling: Whether the beam spreads in energy, direction, and width as it slows down,
             with the directions its divergence gives it (see straggling.py). True by default.
             False gives every beam particle the mean energy at each depth, moving along the axis.
+            "energy" spreads only the energy, and "scattering" only the direction and width; both
+            keep the directions of the divergence.
         isotopes: Whether to calculate the rate at which each nuclide is made in the target
             (see calculate_isotopes). False by default.
         irradiation_time: With isotopes, how long the beam is on [s], at a constant current, to
@@ -286,9 +288,12 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             names = ", ".join(f'"{n}"' for n in PARTICLES)
             raise ValueError(f"{self.name}: particle must be one of {names}, got {particle!r}")
         self.particle = PARTICLES[particle]
-        if not isinstance(straggling, (bool, np.bool_)):
-            raise ValueError(f"{self.name}: straggling must be true or false, got {straggling!r}")
-        self.straggling = bool(straggling)
+        if not is_mode(straggling):
+            raise ValueError(
+                f'{self.name}: straggling must be true, false, "energy", or "scattering", '
+                f"got {straggling!r}"
+            )
+        self.straggling = straggling if isinstance(straggling, str) else bool(straggling)
         if not isinstance(isotopes, (bool, np.bool_)):
             raise ValueError(f"{self.name}: isotopes must be true or false, got {isotopes!r}")
         self.isotopes = bool(isotopes)
@@ -794,6 +799,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
             self.position_bins_internal,
             self.dx,
             self.beam_energy_grid,
+            *MODES[self.straggling],
         )
         # Energy lost in each step: the path in each energy cell times the stopping power
         k, m, path = occupancy.step, occupancy.cell, occupancy.path
@@ -814,6 +820,8 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         )
         # All stopped: what is left is rounding
         self.mean_energy_grid[self.mean_energy_grid < 1e-9 * self.beam_energy_entry] = 0.0
+        if self.straggling == "scattering":
+            self.mean_energy_grid = self.beam_energy_grid  # Exactly
 
         rows = self._output_position_index()[k]
         energy = occupancy.energy[m]

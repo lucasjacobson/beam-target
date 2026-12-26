@@ -1,5 +1,7 @@
 """Straggling of the beam's energy and direction (straggling.py)."""
 
+import tomllib
+
 import h5py
 import numpy as np
 import pytest
@@ -240,11 +242,67 @@ angle_bin_width = "10 deg"
 energy_bin_width = "10 keV"
 """
     path = tmp_path / "in.toml"
-    for extra, expected in (("", True), ("straggling = false\n", False)):
-        path.write_text(text + extra)
-        assert load_input(path)["a"]["source"]["straggling"] is expected
-    path.write_text(text + 'straggling = "yes"\n')
-    with pytest.raises(InputError, match="straggling must be bool"):
-        load_input(path)
-    with pytest.raises(ValueError, match="straggling must be true or false"):
-        make_source(straggling="yes")
+    for given, expected in (
+        ("", True), ("false", False), ('"energy"', "energy"), ('"scattering"', "scattering"),
+    ):  # fmt: skip
+        path.write_text(text + (f"straggling = {given}\n" if given else ""))
+        assert load_input(path)["a"]["source"]["straggling"] == expected
+    for wrong in ('"yes"', "1", "[true]"):
+        path.write_text(text + f"straggling = {wrong}\n")
+        with pytest.raises(InputError, match='straggling must be true, false, "energy", or'):
+            load_input(path)
+    for wrong in ("yes", 1, [True], None):
+        with pytest.raises(ValueError, match='straggling must be true, false, "energy", or'):
+            make_source(straggling=wrong)
+
+
+GASES = dict(
+    pressure=[5.0, 8.0], temperature=[25.0, 25.0], length=[20.0, 30.0], position_bins=[4, 6],
+    position_substeps=[4, 4], T_frac=0.5,
+)  # fmt: skip
+
+
+@pytest.mark.parametrize("divergence", [0.0, 30.0])
+def test_each_part_of_straggling_alone(divergence):
+    """Each part gives its own effects as with both, and none of the other's (two regions)."""
+    kw = GASES | dict(divergence=[0.0, divergence], wall_radius=0.6)
+    off, energy, scattering, both = (
+        make_source(straggling=s, **kw) for s in (False, "energy", "scattering", True)
+    )
+    # Losses to the walls and directions follow the scattering
+    assert np.array_equal(energy.scrape_grid, off.scrape_grid)
+    assert np.array_equal(scattering.scrape_grid, both.scrape_grid)
+    assert both.scrape_grid[-1] > off.scrape_grid[-1]
+    tilt = energy.divergence_mids[energy.out_grid_inds[:-1]] / 2  # Only that of the divergence
+    np.testing.assert_allclose(energy.beam_angle_sigma_out, tilt, atol=1e-12)
+    # At one depth the directions are those at the mean energy, or over a spread of energies
+    np.testing.assert_allclose(
+        scattering.beam_angle_sigma_out, both.beam_angle_sigma_out, rtol=1e-2
+    )
+    # Energies follow the energy straggling
+    assert np.array_equal(scattering.mean_energy_grid, off.mean_energy_grid)
+    assert np.array_equal(energy.mean_energy_grid, both.mean_energy_grid)
+    assert np.array_equal(energy.beam_energy_sigma_out, both.beam_energy_sigma_out)
+    assert np.all(scattering.beam_energy_sigma_out[1:] < energy.beam_energy_sigma_out[1:])
+
+
+@pytest.mark.parametrize("length", [0.1, 0.4])
+def test_scattering_alone_only_turns_the_neutrons(length):
+    """Without a wall near, scattering alone gives as many neutrons in each position and energy bin as
+    no straggling, for a beam that leaves the target and one that stops in it."""
+    off, turned = (protons(BE, 18.0, length, straggling=s) for s in (False, "scattering"))
+    (a,), (b,) = off.neutrons.values(), turned.neutrons.values()
+    if length == 0.1:  # Where the beam stops, its last step is divided more finely
+        np.testing.assert_allclose(b.sum(axis=1), a.sum(axis=1), rtol=1e-9, atol=1e-3)
+    assert turned.yield_total == pytest.approx(off.yield_total, rel=1e-5)
+    assert not np.allclose(a, b, rtol=1e-3)
+
+
+@pytest.mark.parametrize("mode", ["energy", "scattering"])
+def test_outputs_name_the_part(mode, tmp_path):
+    source = make_source(straggling=mode)
+    source.write_hdf5(tmp_path / "source.h5")
+    with h5py.File(tmp_path / "source.h5") as f:
+        assert f["inputs/straggling"].asstr()[()] == mode
+    summary = tomllib.loads(source.get_summary())  # In one of its tables
+    assert [t["straggling"] for t in summary.values() if "straggling" in t] == [mode]

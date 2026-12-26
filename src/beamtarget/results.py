@@ -181,7 +181,7 @@ class Results:
                 ("angle_bin_width", self.angle_bin_width, "deg"),
                 ("energy_bin_width", width, width_unit),
                 ("stopping_power", self.stopping_power, ""),
-                ("straggling", self.straggling, "of the beam's energy and direction"),
+                ("straggling", self.straggling, "spread of the beam as it slows down"),
                 ("isotopes", self.isotopes, "whether isotope production is calculated"),
                 *(
                     [

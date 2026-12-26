@@ -34,6 +34,7 @@ is funded by SHINE Technologies.
 - **Straggling** (on by default): the spread of the beam's energy as it slows down. The setting
   covers multiple scattering too, which spreads the beam's direction and widens it. With
   `straggling = false`, all beam particles at a depth have the same energy and move along the axis.
+  `straggling = "energy"` spreads only the energy, and `"scattering"` only the direction and width.
 - **Isotope production** (optional, `isotopes = true`): the rate at which the beam makes each
   nuclide in the target, along the beam and in total. Isomers such as ⁹⁹ᵐTc are included where the
   evaluation tells them from the ground state, with a warning where it does not. With
@@ -205,7 +206,8 @@ including:
   yields with the wall losses are within about 1% of those from following single particles. The rare
   large energy losses, elastic scattering by nuclear forces, and the lengthening of the path by
   scattering (0.1%) are left out, and the spreads are taken as independent at each energy. If the
-  divergence given was measured in the gas, it may include the scattering already. See
+  divergence given was measured in the gas, it may include the scattering already:
+  `straggling = "energy"` then leaves the scattering out. See
   [`straggling.py`](src/beamtarget/straggling.py).
 - **Divergence** grows the beam radius in a straight line, and scattering widens the beam further
   (edge² = the diverged edge² + 4 times the variance of the scattering in each direction). It also
