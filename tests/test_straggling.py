@@ -208,6 +208,21 @@ def test_direction_diffusion(width):
     assert mean[1] / mean[0] == pytest.approx(np.exp(-variance), rel=2e-3)
 
 
+@pytest.mark.parametrize("width", [1.0, 5.0])
+def test_direction_spread_leaves_no_rounding_noise(width):
+    """A narrow spread reaches one unbroken range of bins around each, and no others; the wide
+    angles of multiple scattering reach them all."""
+    spread = DirectionSpread(np.arange(0, 180 + width / 2, width))
+    narrow = spread.matrix(variance=0.036**2 / 4)
+    assert narrow.sum(axis=0) == pytest.approx(1, abs=1e-12)
+    for i, column in enumerate(narrow.T):
+        reached = np.flatnonzero(column)
+        assert np.all(np.diff(reached) == 1)
+        assert reached[0] <= i <= reached[-1]
+        assert np.ptp(reached) * width < 90  # Coarse bins spread a little further
+    assert np.all(spread.matrix(1e-3, 12.0) > 0)
+
+
 def test_divergence_tilts_the_directions():
     """With straggling, a diverging beam's own directions count too: a disc of radius div."""
     plain, wide = (

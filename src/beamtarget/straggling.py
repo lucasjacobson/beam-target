@@ -385,5 +385,8 @@ class DirectionSpread:
         moment = np.maximum.accumulate(moment[::-1])[::-1]
         exponent = -scattering / 4 * moment + self.rates * variance
         spread = (self.vectors * np.exp(exponent)) @ self.vectors.T
-        spread = np.clip(spread * self.scale[:, None] / self.scale[None, :], 0, None)
+        # No share is negative: below the rounding error of these sums (at most about the number
+        # of bins times the precision), nothing is left but noise
+        spread[spread < len(spread) * np.finfo(float).eps] = 0
+        spread = spread * self.scale[:, None] / self.scale[None, :]
         return spread / spread.sum(axis=0)
