@@ -236,7 +236,9 @@ including:
   out. The beam's own nuclide and the target's are left out, as most of those are
   scattered. Fission products are not given by the evaluations. With only the built-in data,
   just the neutron-producing reactions count. A warning says where products are missing or do not
-  add up, as for p + ⁹Be in ENDF/B and p + ¹⁸O in JENDL-5, and where an evaluation is passed
+  add up, as for p + ⁹Be in ENDF/B and p + ¹⁸O in JENDL-5. It counts what `isotope_cross_sections`
+  adds, and names nuclei that are left out though the light particles made with them are listed, such
+  as ⁶Li from the alphas of p + ⁹Be. A warning also says where an evaluation is passed
   over because its format is not supported. A case that makes isotopes but none of its
   `particle` runs with a warning and has no particle source, only the isotope rates and the beam
   (see [docs/outputs.md](docs/outputs.md)).

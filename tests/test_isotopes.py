@@ -327,6 +327,30 @@ def test_products_an_evaluation_leaves_out(library):
     assert any("no evaluation of protons on 12C" in w for w in other.warnings)
 
 
+def test_names_the_nuclei_left_out(library, tmp_path):
+    """The warning names the nuclei that p + 9Be (ENDF/B) leaves out, but not one given by a table,
+    whose nucleons count toward the products known."""
+    path = library("ENDF-B-VIII.1")
+    table = tmp_path / "be7.txt"
+    table.write_text("13.44 0\n15 5\n18 11\n")
+    alone = protons(BE, 18.0, 0.1, [path])
+    given = protons(BE, 18.0, 0.1, [path], isotope_cross_sections={"9Be": {"7Be": str(table)}})
+
+    def names(source):
+        (warning,) = (w for w in source.warnings if "does not account" in w)
+        return warning.split("It does not list ")[1].split(", ")
+
+    assert names(alone) == ["6Li", "7Be"]
+    assert names(given) == ["6Li"]
+    production = load_isotopes(find_evaluation(path, "p", (4, 9), 18.0))
+    before = production.unbalanced_cross_section(18.0)[0]
+    after = production.unbalanced_cross_section(18.0, {(4, 7, 0): np.array([0.011])})[0]
+    assert before - after == pytest.approx(0.011 * 7 / 10, rel=1e-9)
+    # A table cannot account for more than what is missing
+    large = {(4, 7, 0): np.array([10.0])}
+    assert 0 <= production.unbalanced_cross_section(18.0, large)[0] < before
+
+
 def test_isomers_an_evaluation_does_not_tell_apart(molybdenum, library):
     """FENDL's p + 181Ta counts 180mTa and 179mW as their ground states: a warning. TENDL's
     p + 100Mo gives its isomers: none."""

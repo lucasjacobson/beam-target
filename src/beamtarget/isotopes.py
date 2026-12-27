@@ -157,7 +157,7 @@ class IsotopeProduction:
 
         self.unknown = {}
         self._products = []  # (nuclide, cross section, yield or None)
-        self._lists = []  # The channels of _listed: (cross section, [(mass number, yield)])
+        self._lists = []  # The channels of _listed: (cross section, [((Z, A), yield)])
         isomers = self._isomers(sections)
         for mt, (breakup, xs) in sorted(channels.items()):
             if mt == 5 or breakup:
@@ -187,15 +187,15 @@ class IsotopeProduction:
     def _listed(self, mt, lines, xs):
         """Take the products MF=6 lists for a channel."""
         r = _Records(lines)
-        masses = []
+        products = []
         for _ in range(int(r.cont()[4])):
             c, yield_ = r.tab1()
             Z, A = divmod(int(c[0]), 1000)
             if A > 0:
                 self._products.append(((Z, A, int(c[2])), xs, yield_))
-                masses.append((A, yield_))
+                products.append(((Z, A), yield_))
             ParticleProduction._skip_law(r, int(c[3]), mt)
-        self._lists.append((xs, masses))
+        self._lists.append((xs, products))
 
     @staticmethod
     def _isomers(sections):
@@ -261,18 +261,59 @@ class IsotopeProduction:
         E = np.atleast_1d(np.asarray(E, dtype=float)) * 1e6
         return sum((xs(E) for xs in self._nonelastic), np.zeros(len(E)))
 
-    def unbalanced_cross_section(self, E):
+    def unbalanced_cross_section(self, E, tables=None):
         """The part of the non-elastic cross section [b] at E [MeV] whose products are not known:
         channels without them, and the share of the nucleons that lists of products lack, or
-        hold too many of (JENDL-5's p + 18O lists several times too much 14N)."""
-        E = np.atleast_1d(np.asarray(E, dtype=float)) * 1e6
+        hold too many of (JENDL-5's p + 18O lists several times too much 14N).
+
+        tables: {(Z, A, isomer): cross section [b] at E} of nuclides given separately, in place of
+        the evaluation's. The nucleons they add (or take away) count toward what is missing (or too
+        many), as far as it goes.
+        """
+        MeV, E = E, np.atleast_1d(np.asarray(E, dtype=float)) * 1e6
         missing = np.zeros(len(E))
         for xs in self.unknown.values():
             missing += xs(E)
-        for xs, masses in self._lists:
-            listed = sum((A * yield_(E) for A, yield_ in masses), np.zeros(len(E)))
-            missing += xs(E) * np.abs(1 - listed / self.total[1])
+        net = missing.copy()  # Below 0 if too many nucleons are listed
+        for xs, products in self._lists:
+            listed = sum((A * yield_(E) for (_, A), yield_ in products), np.zeros(len(E)))
+            lacking = xs(E) * (1 - listed / self.total[1])
+            missing += np.abs(lacking)
+            net += lacking
+        if tables:
+            given = self.cross_sections(MeV)
+            replaced = dict(given)
+            for nuclide, sigma in tables.items():
+                replace_cross_section(replaced, nuclide, sigma)
+            added = sum(
+                (n[1] * (sigma - given.get(n, 0)) for n, sigma in replaced.items()),
+                np.zeros(len(E)),
+            )
+            helps = np.maximum(added / self.total[1] * np.sign(net), 0)
+            missing -= np.minimum(helps, np.abs(net))
         return missing
+
+    def unlisted_residuals(self, E):
+        """The nuclei left behind by the particles that lists of products (MT=5) give, where the
+        evaluation does not give the nuclei: 7Be where it lists only the triton of 9Be(p,t)7Be.
+
+        Returns {(Z, A): cross section [b] of the particle at E [MeV]}. That is at most a rough
+        upper limit for the nucleus, since the particle can also come from a breakup into more
+        parts. Nuclei that fall apart at once are left out, and so is the target's own.
+        """
+        given = {nuclide[:2] for nuclide in self.cross_sections(E)}
+        beam = BEAMS[self.beam]
+        given |= {self.target, (beam.Z, beam.A)}
+        E = np.atleast_1d(np.asarray(E, dtype=float)) * 1e6
+        out = defaultdict(lambda: np.zeros(len(E)))
+        for xs, products in self._lists:
+            for particle, yield_ in products:
+                if particle not in (N, P, D, T, H, A):
+                    continue
+                Z, mass = self.total[0] - particle[0], self.total[1] - particle[1]
+                if 1 <= Z <= mass and (Z, mass) not in given and (Z, mass) not in UNBOUND:
+                    out[(Z, mass)] += xs(E) * yield_(E)
+        return {residual: sigma for residual, sigma in out.items() if np.any(sigma > 0)}
 
 
 @functools.lru_cache(maxsize=32)

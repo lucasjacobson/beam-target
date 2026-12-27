@@ -37,6 +37,9 @@ ENDF_MISSING_WARNING = 0.01
 # Warn if the products of more than this fraction of an evaluation's reactions are not known (see
 # calculate_isotopes)
 ISOTOPE_MISSING_WARNING = 0.05
+# In that warning, name the nuclei an evaluation leaves out if the particle they come with is made in
+# more than this fraction of its reactions
+UNLISTED_WARNING = 0.001
 # Warn if an evaluation makes a nuclide that has an isomer living at least this long [s] and does not
 # tell it from the ground state, and the nuclide is more than this fraction of what it makes (not
 # counting p, d, t, 3He and alphas)
@@ -608,14 +611,26 @@ class ReactionData:
             if production is not None:
                 self.isotope_data[za] = f"{describe_evaluation(path)} ({os.path.basename(path)})"
                 sigmas = production.cross_sections(E)
-                unknown = np.sum(per_bin(production.unbalanced_cross_section(E), density))
+                measured = {n: np.interp(E, x, y, left=0.0) for n, (_, x, y) in tables.items()}
+                unbalanced = production.unbalanced_cross_section(E, measured)
+                unknown = np.sum(per_bin(unbalanced, density))
                 reacting = np.sum(per_bin(production.nonelastic_cross_section(E), density))
                 if unknown > ISOTOPE_MISSING_WARNING * reacting:
+                    lost = {
+                        n: np.sum(per_bin(sigma, density))
+                        for n, sigma in production.unlisted_residuals(E).items()
+                        if not any(given[:2] == n for given in tables)
+                    }
+                    names = [
+                        nuclide_name(*n) for n in sorted(lost, key=lambda n: -lost[n])
+                        if lost[n] > UNLISTED_WARNING * reacting
+                    ]  # fmt: skip
+                    unlisted = f". It does not list {', '.join(names)}" if names else ""
                     messages.append(
                         f"isotopes: the evaluation of {beam.description}s on {atom_name(*za)} "
                         f"({os.path.basename(path)}) does not account for the products of "
                         f"{unknown / reacting:.0%} of its reactions, so some of its isotope rates "
-                        "are missing or wrong"
+                        f"are missing or wrong{unlisted}"
                     )
                 made = {n: np.sum(per_bin(s, density)) for n, s in sigmas.items() if n[1] > 4}
                 lumped = [
