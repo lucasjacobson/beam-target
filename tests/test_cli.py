@@ -2,6 +2,8 @@
 
 import os
 import re
+import subprocess
+import sys
 import tomllib
 
 import h5py
@@ -9,6 +11,7 @@ import pytest
 from conftest import EXAMPLE_INPUT
 
 from beamtarget import BeamTarget, InputError, load_input, main, run_case
+from beamtarget.cli import _warning_summary
 from beamtarget.units import KEV, MILLIAMPERE, MILLIRADIAN, TORR
 
 # Settings for a small, fast case; the tests below add cases and tables to these. [defaults]
@@ -551,24 +554,64 @@ def test_main_list(tmp_path, capsys):
 
 
 def test_main_default_messages(tmp_path, caplog):
-    """By default: a start line, one line per case, and a closing line; no details."""
+    """By default: a start line, one line per case, a closing line, and the warnings; no details."""
     main([str(write_input(tmp_path, TWO_CASES)), "-o", str(tmp_path / "out"), "-j", "1"])
-    # (The coarse test mesh gets a position-mesh warning, which is not checked here)
+    # (The coarse test mesh gets a position-mesh warning, listed at the end)
     messages = [
         r.getMessage()
         for r in caplog.records
         if "position mesh is too coarse" not in r.getMessage()
     ]
-    assert messages[0].startswith("Running 2 case(s)")
+    assert messages[0].startswith("Running 2 cases on 1 core; ")
     assert messages[0].endswith(f"results in {tmp_path / 'out'}{os.sep}")
-    assert [m.split(":")[0] for m in messages[1:3]] == ["mix", "pureD"]
-    assert all(" n/s, mean energy " in m and " MeV, in " in m for m in messages[1:3])
+    assert [m.split()[0] for m in messages[1:3]] == ["mix", "pureD"]
+    assert all(" n/s " in m and " mean energy " in m and " MeV " in m for m in messages[1:3])
     # The case lines line up: names padded to the longest, numbers at fixed widths
-    for column in (" n/s", " MeV", " s ->"):
+    for column in (" n/s", " mean", " MeV"):
         assert len({m.index(column) for m in messages[1:3]}) == 1, column
-    assert messages[1].endswith(f"-> {tmp_path / 'out' / 'mix'}{os.sep}")
-    assert messages[3].startswith("Done: 2 case(s)")
+    assert len({len(m) for m in messages[1:3]}) == 1
+    assert messages[3].startswith("Done in ")
     assert len(messages) == 4
+    assert " warning" in caplog.records[-1].getMessage().splitlines()[1]
+
+
+@pytest.mark.parametrize("jobs", ["1", "2"])
+def test_main_lists_each_warning_once(tmp_path, jobs):
+    """What the command line prints: warnings only at the end, each once, with its cases."""
+    command = [sys.executable, "-m", "beamtarget", str(write_input(tmp_path, TWO_CASES))]
+    command += ["-o", str(tmp_path / "out"), "-j", jobs, "--no-plots"]
+    text = subprocess.run(command, capture_output=True, text=True, check=True).stderr
+    result, _, warnings = text.partition("Done in ")
+    assert "position mesh" not in result
+    assert "warning" in warnings and warnings.count("position mesh") >= 1
+    assert all(len(line) <= 100 for line in warnings.splitlines())
+
+
+def test_warning_summary():
+    cases = {"a": ["a/neutron", "a/photon"], "b": ["b/neutron", "b/photon"]}
+    labels = [label for own in cases.values() for label in own]
+    messages = [f"{label}: warning: everywhere" for label in labels]
+    messages += [f"{label}: warning: only photons: some" for label in labels if "photon" in label]
+    messages += [f"{label}: warning: all of a" for label in cases["a"]]
+    assert _warning_summary(messages, cases, 80).splitlines() == [
+        "3 warnings:",
+        "  All cases:",
+        "  - everywhere",
+        "  a/photon, b/photon:",
+        "  - only photons: some",
+        "  a:",
+        "  - all of a",
+    ]
+
+
+def test_failing_case_does_not_stop_the_others(tmp_path):
+    """With several cases at once, the others finish and the error is still raised."""
+    path = write_input(tmp_path, TWO_CASES)
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "mix").write_text("a file where the case's directory should be")
+    with pytest.raises(OSError):
+        main([str(path), "-o", str(tmp_path / "out"), "-j", "2", "--no-plots"])
+    assert (tmp_path / "out" / "pureD" / "source.h5").is_file()
 
 
 def test_main_verbose_messages(tmp_path, caplog):

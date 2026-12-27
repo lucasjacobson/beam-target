@@ -125,6 +125,11 @@ def read_drosg_koe(fname):
     return data[:, 0], data[:, 1], data[:, 2:]
 
 
+def _energy_text(E):
+    """An energy [internal units] for a message: "280 keV", or "18 MeV" from 1 MeV up."""
+    return f"{E / MEV:.4g} MeV" if E >= MEV else f"{E / KEV:.4g} keV"
+
+
 class ReactionData:
     """Chooses a case's reactions and reads their cross sections (part of BeamTarget)."""
 
@@ -314,7 +319,7 @@ class ReactionData:
                 message = (
                     f"the {reaction.label} evaluation ({os.path.basename(reaction.path)}) gives "
                     f"channels for only {1 - missing:.0%} of its non-elastic cross section at "
-                    f"{self.beam_energy_entry / KEV:g} keV, so the neutrons of the rest are "
+                    f"{_energy_text(self.beam_energy_entry)}, so the neutrons of the rest are "
                     "missing"
                 )
                 self.warnings.append(message)
@@ -349,7 +354,7 @@ class ReactionData:
             if za in self.skipped_data:
                 message = (
                     f"no evaluation for {BEAMS[self.beam].description}s on {atom_name(*za)} "
-                    f"reaches the beam energy ({self.beam_energy_entry / KEV:g} keV); skipped: "
+                    f"reaches the beam energy ({_energy_text(self.beam_energy_entry)}); skipped: "
                     + "; ".join(self.skipped_data[za])
                 )
                 self.warnings.append(message)
@@ -363,7 +368,7 @@ class ReactionData:
                     continue
                 seen.add(label)
                 why = (
-                    f"its threshold is {threshold * MEV / KEV:.6g} keV"
+                    f"its threshold is {_energy_text(threshold * MEV)}"
                     if threshold > 0
                     else "it has no threshold"
                 )
@@ -372,7 +377,7 @@ class ReactionData:
                 message = (
                     f"{label} is open but not modeled, so its neutrons are missing ("
                     f"{atom_name(*za)} in {', '.join(where[za])}): the beam enters at "
-                    f"{self.beam_energy_entry / KEV:g} keV and {why}"
+                    f"{_energy_text(self.beam_energy_entry)} and {why}"
                 )
                 self.warnings.append(message)
                 logger.warning(f"{self.name}: warning: {message}")
@@ -410,15 +415,15 @@ class ReactionData:
             if passed_over:
                 messages.append(
                     f"{', '.join(os.path.basename(path) for path in passed_over)} has only "
-                    f"placeholders near 0 keV for most photons of {reaction.label} at {E * 1e3:g} "
-                    f"keV, so {self.reaction_data[reaction.key]} is used instead"
+                    f"placeholders near 0 keV for most photons of {reaction.label} at "
+                    f"{_energy_text(E * MEV)}, so {self.reaction_data[reaction.key]} is used instead"
                 )
             share = reaction.production.placeholder_fraction(E, E_end)
             if share > ENDF_MISSING_WARNING:
                 messages.append(
                     f"the {reaction.label} evaluation ({os.path.basename(reaction.path)}) has only "
                     f"placeholders near 0 keV for the photons of {share:.0%} of its reactions "
-                    f"between {E_end * 1e3:.4g} and {E * 1e3:g} keV; they are left out, so photons "
+                    f"between {_energy_text(E_end * MEV)} and {_energy_text(E * MEV)}; they are left out, so photons "
                     "are missing: use another library if one has this target"
                 )
         for message in messages:
@@ -431,7 +436,7 @@ class ReactionData:
         evaluations whose channels do not cover the non-elastic cross section, and for photons
         those with channels that give none, or with no fission for an actinide."""
         E = self.beam_energy_entry / MEV
-        energy = f"{self.beam_energy_entry / KEV:g} keV"
+        energy = _energy_text(self.beam_energy_entry)
         beam, plural = BEAMS[self.beam], self.particle.plural
         evaluated = {r.target: r for r in self.reactions.values()}
         present = {za for m in self.materials for za, f in m.isotope_fractions.items() if f > 0}

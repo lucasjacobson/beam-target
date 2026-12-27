@@ -13,8 +13,11 @@ import logging
 import multiprocessing as mp
 import os
 import re
+import shutil
+import textwrap
 import time
 import tomllib
+import traceback
 from pathlib import Path
 
 import numpy as np
@@ -677,15 +680,33 @@ def load_input(path):
     return resolved
 
 
+class _CLIHandler(logging.StreamHandler):
+    """Shows messages on stderr. While held is a list, warnings are added to it instead, for
+    main to list once at the end of the run."""
+
+    held = None
+
+    def emit(self, record):
+        if self.held is not None and record.levelno >= logging.WARNING:
+            self.held.append(record.getMessage())
+        else:
+            super().emit(record)
+
+
+def _cli_handler():
+    """The _CLIHandler that setup_logging added."""
+    handlers = logging.getLogger("beamtarget").handlers
+    return next(h for h in handlers if isinstance(h, _CLIHandler))
+
+
 def setup_logging(verbose=False):
     """Show this package's log messages on stderr: progress and one line per case, plus each
     case's settings and detailed results if verbose. Safe to call more than once."""
     package_logger = logging.getLogger("beamtarget")
     package_logger.setLevel(logging.DEBUG if verbose else logging.INFO)
-    if not any(getattr(h, "_beamtarget_cli", False) for h in package_logger.handlers):
-        handler = logging.StreamHandler()
+    if not any(isinstance(h, _CLIHandler) for h in package_logger.handlers):
+        handler = _CLIHandler()
         handler.setFormatter(logging.Formatter("%(message)s"))
-        handler._beamtarget_cli = True
         package_logger.addHandler(handler)
 
 
@@ -825,7 +846,8 @@ def _run_particle(name, settings, output_dir, input_file, name_width, plots):
             try:
                 source.write_mcnp_sdef(correlated, direction, run_info, entry, correlated=True)
             except TooManyDistributions as e:  # The other outputs are still good
-                logger.warning(f"{e}. source_correlated.sdef is not written")
+                reason = str(e).removeprefix(f"{name}: ")
+                logger.warning(f"{name}: warning: {reason}. source_correlated.sdef is not written")
     else:
         _remove_outputs(case_dir)
     if plots:
@@ -841,13 +863,12 @@ def _run_particle(name, settings, output_dir, input_file, name_width, plots):
     # Fixed widths, so the lines of a run line up
     if emits:
         mean, unit = source.in_units(source.mean_neutron_energy(), "neutron_energy")
-        result = f"{source.yield_total:.3e} {source.rate_unit}, mean energy {mean:5.2f} {unit}"
+        result = (
+            f"{source.yield_total:.3e} {source.rate_unit:<9}  mean energy {mean:5.2f} {unit:<3}"
+        )
     else:
         result = f"no {source.particle.plural}, {len(source.isotope_rates)} nuclides made"
-    logger.info(
-        f"{name + ':':<{name_width + 1}} {result}, in {time.time() - t0:6.1f} s "
-        f"-> {os.path.join(case_dir, '')}"  # Trailing separator: a directory
-    )
+    logger.info(f"{name:<{name_width}}  {result:<42}  {time.time() - t0:6.1f} s")
     return source
 
 
@@ -855,6 +876,7 @@ def _start_worker(verbose, cores, tokens):
     """Set up a worker process: logging, and up to cores threads within each case, sharing
     the cores with the other workers through tokens (see parallel.set_parallel)."""
     setup_logging(verbose)
+    _cli_handler().held = []
     set_parallel(cores, tokens)
 
 
@@ -866,9 +888,52 @@ def _expected_cost(settings):
 
 
 def _run_case_in_worker(args):
-    """Run a case in a worker process. Returns nothing, so the large source object is not
-    copied back to the parent process."""
-    run_case(*args)
+    """Run a case in a worker process. Returns only its warnings and the error that stopped it, if
+    any, so the large source object is not copied back to the parent process."""
+    handler = _cli_handler()
+    handler.held = []
+    try:
+        run_case(*args)
+    except Exception as e:
+        # The traceback does not survive the copy to the parent process
+        e.add_note("".join(traceback.format_exception(e)))
+        return handler.held, e
+    return handler.held, None
+
+
+def _plural(count, noun):
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def _warning_summary(messages, cases, width):
+    """The text that lists the warnings of a run, each once, under the cases it applies to.
+
+    messages: "<label>: warning: <text>" for each warning (see _case_labels for the labels).
+    cases: {name: its labels}, for all the cases of the run. A case is named without its
+    particles if a warning applies to all of them. width: of the lines, in characters.
+    """
+    found = {}  # Text: the labels it applies to
+    for message in messages:
+        label, _, text = message.partition(": warning: ")
+        found.setdefault(text, set()).add(label)
+    groups = {}  # The cases, as text: the warnings
+    for text, labels in found.items():
+        names = []
+        for name, own in cases.items():
+            hit = [label for label in own if label in labels]
+            names += [name] if len(hit) == len(own) else hit
+        every = all(label in labels for own in cases.values() for label in own)
+        where = "All cases" if every and len(cases) > 1 else ", ".join(names)
+        groups.setdefault(where, []).append(text)
+    lines = [f"{_plural(len(found), 'warning')}:"]
+    for where, texts in groups.items():
+        lines += textwrap.wrap(f"{where}:", width, initial_indent="  ", subsequent_indent="  ")
+        for text in texts:
+            lines += textwrap.wrap(
+                text, width, initial_indent="  - ", subsequent_indent="    ",
+                break_long_words=False, break_on_hyphens=False,
+            )  # fmt: skip
+    return "\n".join(lines)
 
 
 def main(argv=None):
@@ -934,29 +999,44 @@ def main(argv=None):
     cores = max(1, args.jobs)
     processes = min(cores, len(cases))
     logger.info(
-        f"Running {len(cases)} case(s) from {args.input} on {cores} core(s), "
-        f"{processes} at a time; results in {os.path.join(args.output_dir, '')}"
+        f"Running {_plural(len(cases), 'case')} on {_plural(cores, 'core')}; "
+        f"results in {os.path.join(args.output_dir, '')}"  # Trailing separator: a directory
     )
-    width = max(len(label) for name in cases for label in _case_labels(name, cases[name]))
+    labels = {name: _case_labels(name, settings) for name, settings in cases.items()}
+    width = max(len(label) for own in labels.values() for label in own)
     # The likely slowest first, so that none starts last and holds up the end
     order = sorted(cases, key=lambda name: -_expected_cost(cases[name]))
-    if processes > 1:
-        work = [
-            (name, cases[name], args.output_dir, args.input, width, not args.no_plots)
-            for name in order
-        ]
-        # One token per core, shared by the workers (see parallel.set_parallel). Each worker
-        # sets up logging; close() and join() let workers exit normally (the context manager
-        # alone would terminate them, which can lose their last output)
-        tokens = mp.Semaphore(cores)
-        with mp.Pool(
-            processes, initializer=_start_worker, initargs=(args.verbose, cores, tokens)
-        ) as pool:
-            pool.map(_run_case_in_worker, work, chunksize=1)
-            pool.close()
-            pool.join()
-    else:
-        set_parallel(cores)
-        for name in order:
-            run_case(name, cases[name], args.output_dir, args.input, width, not args.no_plots)
-    logger.info(f"Done: {len(cases)} case(s) in {time.time() - t0:.1f} s")
+    # Warnings are held back and listed at the end, each once: the cases often share them
+    handler = _cli_handler()
+    messages, error = [], None
+    try:
+        if processes > 1:
+            work = [
+                (name, cases[name], args.output_dir, args.input, width, not args.no_plots)
+                for name in order
+            ]
+            # One token per core, shared by the workers (see parallel.set_parallel). Each worker
+            # sets up logging; close() and join() let workers exit normally (the context manager
+            # alone would terminate them, which can lose their last output)
+            tokens = mp.Semaphore(cores)
+            with mp.Pool(
+                processes, initializer=_start_worker, initargs=(args.verbose, cores, tokens)
+            ) as pool:
+                for held, failure in pool.imap_unordered(_run_case_in_worker, work):
+                    messages += held
+                    error = error or failure  # The other cases still run
+                pool.close()
+                pool.join()
+            if error:
+                raise error
+        else:
+            set_parallel(cores)
+            handler.held = messages
+            for name in order:
+                run_case(name, cases[name], args.output_dir, args.input, width, not args.no_plots)
+        logger.info(f"Done in {time.time() - t0:.1f} s")
+    finally:
+        handler.held = None
+        if messages:
+            columns = min(shutil.get_terminal_size((100, 24)).columns - 1, 100)
+            logger.warning("\n" + _warning_summary(messages, labels, columns))
