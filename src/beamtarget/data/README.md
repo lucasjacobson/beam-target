@@ -477,7 +477,9 @@ within the measurement's 17%. The abstract gives neither the gas temperature nor
 abstract from the same group (DeLuca et al., 1978) gives (1.7 ± 0.4) × 10¹² n/s with a 10 mA beam at
 the same energy and pressure, less than a third of the 5.8 × 10¹² n/s calculated for 50 cm at 20 °C.
 It does not say how much of the current reached the target, or how much the beam heated and thinned
-the gas, so this is unexplained.
+the gas, so this is unexplained. Radel et al. (2016) report 3 × 10¹¹ n/s from a deuterium gas target
+with a 300 kV accelerator, but the abstract does not give the beam current and gas pressure needed to
+calculate it.
 
 **Not modeled.** Neutrons made by secondary charged particles (protons, deuterons, and alphas
 emitted in reactions, which can react again), a few percent at most at 70 MeV in the cases
@@ -491,6 +493,19 @@ from the file; it is treated as having no fission. Many evaluations leave fissio
 charged-particle file of TENDL-2025 (any beam, any variant) has a fission channel, nor do
 FENDL-3.2c's deuteron files (which come from TENDL-2011) or ENDF/B-VIII.1's. The code warns when
 an actinide's evaluation has no fission channel, or when it has no evaluation at all.
+
+For deuterons on ²³⁸U, the missing neutrons can be estimated. Bate et al. (1963) measured the fission
+cross section from 8 to 21 MeV (1.3 b at 20 MeV), and Jungerman (1950) up to about 190 MeV; their values
+differ by up to nearly a factor of two at 14-17 MeV. The neutrons per fission were found only for
+protons on ²³⁸U: 4.9 at 12.7 MeV to 6.4 at 25.6 MeV (Strecker et al., 1990). Assuming 5 to 6 for deuterons
+too, and Bate's cross sections, for deuterons that stop in ²³⁸U:
+
+| Deuteron energy | This code, FENDL-3.2c (n/µC) | Missing fission neutrons (n/µC) |
+|---|--:|--:|
+| 15 MeV | 4.3 × 10⁹ | 6.9-8.3 × 10⁹ |
+| 20 MeV | 1.6 × 10¹⁰ | 2.8-3.4 × 10¹⁰ |
+
+So the code gives only about a third of the neutrons. No measured total yield was found to check this.
 
 ### Photons and light ions
 
@@ -643,11 +658,24 @@ ones from 12 to 20 MeV. The yields that experiment gives at 25 and 30 MeV cannot
 line alone: their rise from 25 to 30 MeV needs a cross section of 1.6 b, four times the whole
 non-elastic one of ¹²C (0.40 b).
 
-For the 3.56 MeV line of ⁹Be(p,α)⁶Li\*, ENDF/B-VIII.1 may lack most of the photons below about 4 MeV. It
-gives 0.2 mb at 2.72 MeV, where Soukeras et al. ([arXiv:2110.12398](https://arxiv.org/abs/2110.12398))
-found 33 ± 15 mb, which they call an upper limit because they measured only part of the angles.
-That much from 2 to 4 MeV would add 17% to the photons of 18 MeV protons that stop in beryllium, and
-make the yield at 4 MeV many times higher.
+For the 3.56 MeV line of ⁹Be(p,α)⁶Li\*, ENDF/B-VIII.1 lacks most of the photons below about 4 MeV.
+Generalov and Selyankina (2020) give the measured cross section from 1.96 to 5.24 MeV. It peaks at
+about 87 mb at 2.57 MeV, where ENDF/B-VIII.1 has 0.1 mb, and is about twice ENDF/B-VIII.1's at 5 MeV.
+The thick-target yields of Kiss et al. (1985), measured separately at 55° and multiplied by 4π here,
+support it (photons per µC):
+
+| Proton energy | ENDF/B-VIII.1 | Generalov cross sections | Kiss et al. |
+|---|--:|--:|--:|
+| 3.1 MeV | 6.0 × 10⁵ | 3.2 × 10⁷ | 3.1 × 10⁷ |
+| 3.8 MeV | 6.7 × 10⁶ | 7.1 × 10⁷ | 6.4 × 10⁷ |
+| 4.2 MeV | 1.5 × 10⁷ | 1.0 × 10⁸ | 7.8 × 10⁷ |
+
+(Kiss et al. scaled their yields to an earlier paper's, and give no uncertainties.) With the measured
+cross sections, 18 MeV protons that stop in beryllium would make 9% more photons, but only 2% more in
+0.21 cm of beryllium, which they leave at about 4.7 MeV. The code does not use them. Nothing reliable was
+found to check ENDF/B-VIII.1 above 5.24 MeV: the yields of Räisänen et al. (1987) at 7 and 9 MeV are 4.9 and
+2.6 times the calculated ones, but they fall between the two energies, which a thick-target yield
+cannot do.
 
 So the photon yields are as good as the evaluation: within about 20% at best, and off by several times,
 or missing, for some light targets. Compare the libraries, and check the lines that matter.
@@ -828,3 +856,21 @@ Measurements compared with above:
   Instrum. Methods 145 (1977) 149–155 (abstract only).
 - P. M. DeLuca et al., "Performance of a gas target neutron source for radiotherapy", Phys. Med.
   Biol. 23 (1978) 876 (abstract only).
+- R. Radel, E. Sengbusch, and G. Piefer, "Recent progress on the PNL accelerator-based intense fusion
+  neutron source", Trans. Am. Nucl. Soc. 114 (2016) (abstract only,
+  <https://www.osti.gov/biblio/22991811>).
+- G. L. Bate, R. Chaudhry, and J. R. Huizenga, "Fission fragment angular distributions and cross
+  sections for deuteron-induced fission", Phys. Rev. 131 (1963) 722 ([EXFOR C2860](https://github.com/IAEA-NDS/exfor_master/blob/main/exforall/C28/C2860.x4)).
+- J. Jungerman, "Fission excitation functions for charged particles", Phys. Rev. 79 (1950) 632
+  ([EXFOR C2444](https://github.com/IAEA-NDS/exfor_master/blob/main/exforall/C24/C2444.x4)).
+- M. Strecker et al., "Prescission and postscission neutrons from the reactions p + ²³⁵,²³⁶,²³⁸U with
+  E(p) ≤ 25.6 MeV", Phys. Rev. C 41 (1990) 2172 ([EXFOR O0809](https://github.com/IAEA-NDS/exfor_master/blob/main/exforall/O08/O0809.x4)).
+- L. N. Generalov and S. M. Selyankina, "R-matrix analysis of reactions with excitation of the ¹⁰B
+  compound nucleus at energies of 6.5-19.5 MeV", Bull. Russ. Acad. Sci. Phys. 84 (2020) 1224
+  ([EXFOR F1457](https://github.com/IAEA-NDS/exfor_master/blob/main/exforall/F14/F1457.x4)).
+- A. Z. Kiss et al., "Measurements of relative thick target yields for PIGE analysis on light elements
+  in the proton energy interval 2.4-4.2 MeV", J. Radioanal. Nucl. Chem. 89 (1985) 123
+  ([EXFOR D4424](https://github.com/IAEA-NDS/exfor_master/blob/main/exforall/D44/D4424.x4)).
+- J. Räisänen, T. Witting, and J. Keinonen, "Absolute thick-target gamma-ray yields for elemental
+  analysis by 7 and 9 MeV protons", Nucl. Instrum. Methods Phys. Res. B 28 (1987) 199
+  ([EXFOR O0901](https://github.com/IAEA-NDS/exfor_master/blob/main/exforall/O09/O0901.x4)).
