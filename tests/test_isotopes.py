@@ -2,6 +2,7 @@
 
 import logging
 import tomllib
+from types import SimpleNamespace
 
 import h5py
 import numpy as np
@@ -9,7 +10,7 @@ import pytest
 from conftest import channel_warnings, make_source
 from regression_cases import BE, C12, LIBRARIES, unpacked_library
 
-from beamtarget import BeamTarget, Material, Region, load_input
+from beamtarget import BeamTarget, Material, Region, load_input, reaction_data
 from beamtarget.cli import run_case
 from beamtarget.endf import find_evaluation, load_evaluation
 from beamtarget.isotopes import (
@@ -21,6 +22,7 @@ from beamtarget.isotopes import (
     parse_nuclide,
     read_cross_section,
     replace_cross_section,
+    replace_cross_sections,
 )
 from beamtarget.units import MEV, MICROAMPERE
 
@@ -170,6 +172,28 @@ def test_copper_activity_measured(tmp_path):
     assert activity / 1e9 == pytest.approx(8.2, abs=0.7)
 
 
+# 209Bi(a,2n)211At measured by Hermanne et al., Appl. Radiat. Isot. 63 (2005) 1, from EXFOR through
+# EXFORTABLES (MIT license), averaged at each energy: beam energy [MeV] and cross section [mb]
+AT211 = np.array(
+    [(20.7, 0), (21.1, 14), (21.8, 22), (23.1, 195), (23.5, 222), (25.0, 448), (26.7, 650),
+     (28.25, 745), (29.6, 857), (31.0, 954)]
+).T  # fmt: skip
+
+
+@pytest.mark.parametrize(("energy", "expected"), [(27.9, 23.2e3 / 3.6), (28.4, 7200), (28.8, 8085)])
+def test_astatine_yields_measured(tmp_path, energy, expected):
+    """211At [MBq/C] from alphas that stop in bismuth, measured in short runs: 23.2 +- 0.9 MBq/uAh
+    (X. Yin et al., RIKEN Accel. Prog. Rep. 57 (2024) 149), 7.2 +- 0.5 GBq/C (N. Sato et al., ibid.
+    50 (2017) 262), and 8085 +- 176 MBq/C (F. Groppi et al., EXFOR O2341)."""
+    np.savetxt(tmp_path / "at211.txt", AT211.T)
+    source = protons(Material("Bi", "solid", atoms={"209Bi": 1}, density=9.79), energy, 0.06, None,
+                     beam="alpha",
+                     isotope_cross_sections={"209Bi": {"211At": tmp_path / "at211.txt"}})  # fmt: skip
+    # Atoms/s at 1 uA (of charge, 2e per alpha) times the decay constant [1/s]: Bq/uC, or MBq/C
+    made = source.isotope_rates[85, 211, 0].sum() * np.log(2) / (7.214 * 3600)
+    assert made == pytest.approx(expected, rel=0.08)
+
+
 def test_cross_section_replaces_one_nuclide(molybdenum, library, tc99m_file):
     """A table replaces the 99mTc of an evaluation; the sum with 99Tc and the rest stay."""
     tables = {"100Mo": {"99mTc": tc99m_file}}
@@ -211,6 +235,88 @@ def test_replacing_a_state():
     apart = {ground: np.array([3.0]), isomer: np.array([2.0])}
     replace_cross_section(apart, ground, np.array([7.0]))
     assert apart == {ground: [7], isomer: [2]}
+
+
+def test_replacing_a_total():
+    """A total replaces the isomers too. An isomer given as well is taken out of it, and one given
+    with the ground state alone is not, whatever the order."""
+    ground, isomer, other = (40, 89, 0), (40, 89, 1), (39, 88, 0)
+
+    def replaced(tables, totals=()):
+        sigmas = {ground: np.array([3.0]), isomer: np.array([4.0]), other: np.array([1.0])}
+        replace_cross_sections(sigmas, {n: np.array([x]) for n, x in tables.items()}, totals)
+        return {n: float(sigma[0]) for n, sigma in sigmas.items()}
+
+    assert replaced({ground: 6}, {ground}) == {ground: 6, other: 1}
+    for tables in ({ground: 6, isomer: 2}, {isomer: 2, ground: 6}):
+        assert replaced(tables, {ground}) == {ground: 4, isomer: 2, other: 1}
+        assert replaced(tables) == {ground: 6, isomer: 2, other: 1}
+
+    # Under 2% of 52mMn decays to 52Mn, so it is not part of the total
+    ground, isomer = (25, 52, 0), (25, 52, 1)
+    for tables, left in ({ground: 6}, 4), ({ground: 6, isomer: 2}, 2):
+        assert replaced(tables, {ground}) == {ground: 6, isomer: left, other: 1}
+
+
+@pytest.fixture
+def zirconium(tmp_path, monkeypatch):
+    """Runs 10.7 MeV protons on 0.5 mm of 89Y for a day, with a table of 89Zr and settings for it,
+    and a made-up evaluation that makes as much 89mZr as 89Zr."""
+    (tmp_path / "y89.txt").write_text("4 0\n8 600\n12 700\n")
+    states = [(40, 89, 0), (40, 89, 1)]
+    evaluation = SimpleNamespace(
+        emax=200.0, elastic_only=False, gives_isomers=lambda Z, A: True,
+        cross_sections=lambda E: {n: np.where(E > 4, 0.3, 0.0) for n in states},
+        nonelastic_cross_section=lambda E: np.where(E > 4, 0.6, 0.0),
+        unbalanced_cross_section=lambda E, *given: np.zeros(len(E)),
+        unlisted_residuals=lambda E: {},
+    )  # fmt: skip
+    monkeypatch.setattr(reaction_data, "find_evaluation", lambda *args: "p-Y089")
+    monkeypatch.setattr(reaction_data, "load_isotopes", lambda path: evaluation)
+    monkeypatch.setattr(reaction_data, "describe_evaluation", lambda path: "made up")
+
+    def run(evaluated=True, **given):
+        file = {"file": tmp_path / "y89.txt"} | given if given else tmp_path / "y89.txt"
+        source = protons(Material("Y", "solid", atoms={"89Y": 1}, density=4.47), 10.7, 0.05, None,
+                         irradiation_time=86400.0,
+                         isotope_cross_sections={"89Y": {"89Zr": file}})  # fmt: skip
+        source.warnings.clear()
+        source.nuclear_data = ["made up"] if evaluated else []
+        source.calculate_isotopes()
+        source.calculate_activity()
+        return source
+
+    return run
+
+
+def test_total_is_not_counted_twice(zirconium):
+    """A table of 89Zr that includes 89mZr gives the rate and activity it gives without an
+    evaluation. If it does not include it, the evaluation's 89mZr adds to the activity."""
+    ground, isomer = (40, 89, 0), (40, 89, 1)
+    alone = zirconium(evaluated=False)
+    total = zirconium(includes_isomers=True)
+    assert set(total.isotope_rates) == {ground}
+    np.testing.assert_allclose(total.isotope_rates[ground], alone.isotope_rates[ground])
+    np.testing.assert_allclose(total.activities[ground], alone.activities[ground])
+    assert "89Zr with its isomers from y89.txt" in total.isotope_data[39, 89]
+
+    apart = zirconium(includes_isomers=False)
+    np.testing.assert_allclose(apart.isotope_rates[ground], total.isotope_rates[ground])
+    fed = 1 + 0.9377 * apart.isotope_rates[isomer].sum() / apart.isotope_rates[ground].sum()
+    ratio = apart.activities[ground][0].sum() / total.activities[ground][0].sum()
+    assert ratio == pytest.approx(fed, rel=0.01) and ratio > 1.3
+
+    unclear = zirconium()  # The same as False, with a warning
+    np.testing.assert_allclose(unclear.activities[ground], apart.activities[ground])
+    said = [any("may already include 89mZr" in w for w in s.warnings)
+            for s in (alone, total, apart, unclear)]  # fmt: skip
+    assert said == [False, False, False, True]
+
+
+def test_isomer_cannot_include_isomers(tc99m_file):
+    given = {"file": tc99m_file, "includes_isomers": True}
+    with pytest.raises(ValueError, match="includes_isomers is for a ground state"):
+        protons(MO100, 18.0, 0.08, None, isotope_cross_sections={"100Mo": {"99mTc": given}})
 
 
 def test_reading_cross_sections(tmp_path):
@@ -289,9 +395,19 @@ regions = [{ material = "Mo", length = "0.8 mm", position_bins = 5 }]
     path.write_text(text.replace("TABLE", '{ 100Mo = { 99mTc = "xs/tc.txt" } }'))
     source = run_case("a", load_input(path)["a"], tmp_path / "output")
     assert source.isotope_rates[43, 99, 1].sum() > 0
-    path.write_text(text.replace("TABLE", '{ 100Mo = "xs/tc.txt" }'))
-    with pytest.raises(ValueError, match="must give a file for each target isotope"):
-        load_input(path)
+    entry = '{ 100Mo = { 99Tc = { file = "xs/tc.txt", includes_isomers = true } } }'
+    path.write_text(text.replace("TABLE", entry))
+    source = run_case("a", load_input(path)["a"], tmp_path / "output")
+    assert source.isotope_rates[43, 99, 0].sum() > 0
+    for bad in [
+        '"xs/tc.txt"',
+        "{ 99Tc = { includes_isomers = true } }",
+        '{ 99Tc = { file = "xs/tc.txt", isomers = true } }',
+        '{ 99Tc = { file = "xs/tc.txt", includes_isomers = "yes" } }',
+    ]:
+        path.write_text(text.replace("TABLE", f"{{ 100Mo = {bad} }}"))
+        with pytest.raises(ValueError, match="must give a file for each target isotope"):
+            load_input(path)
 
 
 def test_straggling_keeps_the_rates(molybdenum, library):

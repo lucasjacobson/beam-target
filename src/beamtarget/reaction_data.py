@@ -9,14 +9,14 @@ import re
 import numpy as np
 
 from .config import DROSG, ConfigError, load_config
-from .decay import DecayChains, long_lived_isomers
+from .decay import DecayChains, ground_fraction, long_lived_isomers
 from .endf import EndfReaction, describe_evaluation, find_evaluation, load_evaluation
 from .isotopes import (
     load_isotopes,
     nuclide_name,
     parse_nuclide,
     read_cross_section,
-    replace_cross_section,
+    replace_cross_sections,
 )
 from .nuclear import (
     BEAMS,
@@ -47,6 +47,9 @@ ISOMER_HALF_LIFE, ISOMER_MISSING_WARNING = 60.0, 0.01
 # Warn if a table of isotope_cross_sections starts above this fraction of its highest cross section
 # and the beam goes below its first energy: the rest is taken to be 0
 TABLE_START_WARNING = 0.05
+# Warn if a table for a ground state does not say whether it includes the isomers that decay to it,
+# and such isomers from the evaluation add more than this fraction to the table's rate
+ISOMER_FEED_WARNING = 0.01
 # Warn if more than this fraction of the nuclides made (not counting p, d, t, 3He and alphas) are
 # not in the decay data (see calculate_activity)
 DECAY_MISSING_WARNING = 0.001
@@ -537,17 +540,25 @@ class ReactionData:
         return None
 
     def _read_isotope_cross_sections(self, given):
-        """Read the files of isotope_cross_sections ({target: {nuclide made: file}}, or None);
-        return {(Z, A): {(Z, A, isomer): (file, energies [MeV], cross sections [b])}}."""
+        """Read the files of isotope_cross_sections ({target: {nuclide made: file}}, or None, where
+        a file can also be {"file": file, "includes_isomers": bool}); return {(Z, A): {(Z, A,
+        isomer): (file, energies [MeV], cross sections [b], includes_isomers or None)}}."""
         tables = {}
         for target, files in (given or {}).items():
             for product, path in files.items():
+                includes = None
+                if isinstance(path, dict):
+                    path, includes = path["file"], path.get("includes_isomers")
                 try:
                     za = parse_atom(target)
                     if za[1] is None:
                         raise ValueError(f"the target {target!r} needs a mass number")
                     nuclide = parse_nuclide(product)
-                    table = (str(path), *read_cross_section(path))
+                    if includes and nuclide[2]:
+                        raise ValueError(
+                            f"includes_isomers is for a ground state, and {product} is an isomer"
+                        )
+                    table = (str(path), *read_cross_section(path), includes)
                 except (OSError, ValueError) as e:
                     raise ValueError(f"{self.name}: isotope_cross_sections: {e}") from None
                 tables.setdefault(za, {})[nuclide] = table
@@ -599,6 +610,8 @@ class ReactionData:
                 self.position_bins_internal,
             )
             tables = self.isotope_cross_sections.get(za, {})
+            measured = {n: np.interp(E, x, y, left=0.0) for n, (_, x, y, _) in tables.items()}
+            totals = {n for n, (*_, includes) in tables.items() if includes}
             sigmas = {}
             production = None
             for entry in self.nuclear_data:
@@ -616,8 +629,7 @@ class ReactionData:
             if production is not None:
                 self.isotope_data[za] = f"{describe_evaluation(path)} ({os.path.basename(path)})"
                 sigmas = production.cross_sections(E)
-                measured = {n: np.interp(E, x, y, left=0.0) for n, (_, x, y) in tables.items()}
-                unbalanced = production.unbalanced_cross_section(E, measured)
+                unbalanced = production.unbalanced_cross_section(E, measured, totals)
                 unknown = np.sum(per_bin(unbalanced, density))
                 reacting = np.sum(per_bin(production.nonelastic_cross_section(E), density))
                 if unknown > ISOTOPE_MISSING_WARNING * reacting:
@@ -642,7 +654,9 @@ class ReactionData:
                     n for n, rate in sorted(made.items(), key=lambda item: -item[1])
                     if rate > ISOMER_MISSING_WARNING * sum(made.values())
                     and not production.gives_isomers(*n[:2])
-                    and not any(given[:2] == n[:2] and given[2] for given in tables)
+                    and not any(
+                        given[:2] == n[:2] and (given[2] or given in totals) for given in tables
+                    )
                     and long_lived_isomers(*n[:2], ISOMER_HALF_LIFE)
                 ]  # fmt: skip
                 if lumped:
@@ -682,11 +696,28 @@ class ReactionData:
                 for key, r in reactions:
                     nuclide = (*r.residual, 0)
                     sigmas[nuclide] = sigmas.get(nuclide, 0) + self._production_at(key, E * MEV)[0]
-            for nuclide, (path, energies, values) in tables.items():
+            for nuclide, (path, energies, values, includes) in tables.items():
                 name = nuclide_name(*nuclide)
-                sigma = np.interp(E, energies, values, left=0.0)
-                replace_cross_section(sigmas, nuclide, sigma)
-                text = f"{name} from {os.path.basename(path)}"
+                feeding = [
+                    n for n in sigmas
+                    if n[:2] == nuclide[:2] and n[2] and n not in tables
+                    and ground_fraction(n) > 0.5
+                ]  # fmt: skip
+                if includes is None and nuclide[2] == 0 and feeding:
+                    fed = sum(
+                        ground_fraction(n) * np.sum(per_bin(sigmas[n], density)) for n in feeding
+                    )
+                    if fed > ISOMER_FEED_WARNING * np.sum(per_bin(measured[nuclide], density)):
+                        states = " and ".join(nuclide_name(*n) for n in feeding)
+                        messages.append(
+                            f"isotopes: the cross sections of {name} from {atom_name(*za)} "
+                            f"({os.path.basename(path)}) may already include {states}, which "
+                            f"decays to it and is also counted from the evaluation. Say which with "
+                            f'{name} = {{ file = "{os.path.basename(path)}", includes_isomers = '
+                            "true }, or false, in isotope_cross_sections"
+                        )
+                text = f"{name}{' with its isomers' if includes else ''} from "
+                text += os.path.basename(path)
                 known = self.isotope_data.get(za)
                 self.isotope_data[za] = f"{known}; {text}" if known else text
                 below = np.where(E < energies[0], 1.0, 0.0)
@@ -698,6 +729,7 @@ class ReactionData:
                         f"({os.path.basename(path)}) start at {energies[0]:g} MeV, where they are "
                         f"{values[0] / values.max():.0%} of their highest; none is made below that"
                     )
+            replace_cross_sections(sigmas, measured, totals)
             for nuclide, sigma in sigmas.items():
                 rates[nuclide] = rates.get(nuclide, 0) + per_bin(sigma, density)
         for message in messages:

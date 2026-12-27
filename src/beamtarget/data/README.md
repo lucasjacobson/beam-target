@@ -767,6 +767,99 @@ Against measured activities:
   35 µm Havar window. That is the most a target could make: it leaves out ¹⁸F that is not
   recovered and beam that passes through boiling water.
 
+### Other medical isotopes
+
+**The calculation** agrees with measured thick-target yields when it uses measured or recommended
+cross sections:
+
+| Isotope and target | Measured | This code | Cross sections used |
+|---|--:|--:|---|
+| ²¹¹At, Bi, 27.9 MeV alphas ([Yin et al.](https://www.nishina.riken.jp/researcher/APR/APR057/pdf/149.pdf)) | 6.44 ± 0.25 GBq/C | 6.38 | Hermanne et al. (2005) |
+| ²¹¹At, Bi, 28.4 MeV alphas ([Sato et al.](https://www.nishina.riken.jp/researcher/APR/APR050/pdf/262.pdf)) | 7.2 ± 0.5 GBq/C | 7.38 | Hermanne et al. (2005) |
+| ²¹¹At, Bi, 28.8 MeV alphas ([EXFOR O2341](https://github.com/IAEA-NDS/exfor_master/blob/main/exforall/O23/O2341.x4)) | 8.09 ± 0.18 GBq/C | 8.24 | Hermanne et al. (2005) |
+| ⁸⁹Zr, Y foil at 24°, 10.7 MeV protons ([Link et al.](https://pmc.ncbi.nlm.nih.gov/articles/PMC5575845)) | 24.3 ± 0.6 MBq/µAh | 25.6 | Omara et al. (2009) |
+| ¹²⁴I, TeO₂, 12.2 MeV protons ([Koehler et al.](https://pmc.ncbi.nlm.nih.gov/articles/PMC6257279/)) | 13 MBq/µAh | 12.1 | Scholten et al. (1995) |
+
+Other measurements agree less well, and most are below the calculation:
+
+- **²¹¹At at 32.8 MeV:** 13.0 GBq/C (EXFOR O2341) against 18.2. Another measurement
+  ([EXFOR D0413](https://github.com/IAEA-NDS/exfor_master/blob/main/exforall/D04/D0413.x4)) has 111 MBq/µAh
+  at 32.55 MeV, and the calculation 127 if that is per µA of alpha particles rather than of charge, as its
+  values at 24-31 MeV, which then agree within 17%, suggest.
+- **⁴⁴Sc in natural calcium, 16 MeV protons:** 213 ± 9 MBq/µA at saturation
+  ([Severin et al.](https://pmc.ncbi.nlm.nih.gov/articles/PMC3393840)), against 314 with the cross sections of
+  Carzaniga et al. (2017), 322 with TENDL-2025, and 224 with those of Levkovskij (1991), which the IAEA's
+  evaluators multiply by 0.8. So the measured cross sections themselves disagree.
+- **⁶⁸Ga in ⁶⁸Zn, 13-14.5 MeV protons:** 1.3-8.7 GBq/µA in production targets
+  ([Ashhar et al.](https://pmc.ncbi.nlm.nih.gov/articles/PMC9867404/)), against 8-12. Small targets that miss part of
+  the beam can explain low values, but this was not checked.
+- **¹²⁴I in thinner TeO₂ targets:** 5.8-21 MBq/µAh (Koehler et al.), against 7.4-18.
+
+**The libraries** are often less accurate than that. This is each library's thick-target yield of the
+pure isotope over the yield with the recommended or measured cross sections. A range covers several
+measurements, which often disagree with each other:
+
+| Reaction | Energy | TENDL-2025 | FENDL-3.2c | ENDF/B-VIII.1 | Compared with |
+|---|--:|--:|--:|--:|---|
+| ¹⁴N(p,α)¹¹C | 16 MeV | 1.42 | 1.02 | 1.07 | IAEA |
+| ¹⁶O(p,α)¹³N | 16 MeV | **6.4** | 1.41 | 1.05 | IAEA |
+| ⁴⁴Ca(p,n)⁴⁴Sc | 16 MeV | 1.03-1.10 | 1.01-1.08 | | 2 measurements |
+| ⁶⁸Zn(p,n)⁶⁸Ga | 14 MeV | 1.07 | 0.95 | | 1 measurement |
+| ⁶⁸Zn(p,2n)⁶⁷Ga | 26 MeV | 0.76-1.57 | 0.84-1.74 | | 5 measurements |
+| ⁶⁹Ga(p,2n)⁶⁸Ge | 30 MeV | 0.67 | 1.06 | | 1 measurement |
+| ⁸⁹Y(p,n)⁸⁹Zr | 13 MeV | 1.19-1.25 | 1.18-1.24 | | 3 measurements |
+| ¹⁰³Rh(p,n)¹⁰³Pd | 18 MeV | 0.64-1.09 | 0.63-1.06 | | 3 measurements |
+| ¹¹²Cd(p,2n)¹¹¹In | 25 MeV | 0.81-1.04 | 0.87-1.12 | | 3 measurements |
+| ¹²³Te(p,n)¹²³I | 14 MeV | 1.16 | | | IAEA |
+| ¹²⁴Te(p,2n)¹²³I | 25 MeV | 0.84 | | | IAEA |
+| ¹²⁴Te(p,n)¹²⁴I | 14 MeV | 1.15 | | | IAEA |
+| ⁸⁵Rb(p,4n)⁸²Sr | 70 MeV | 0.53-0.73 | | | 2 measurements |
+| ¹⁷⁶Yb(d,p)¹⁷⁷Yb, which decays to ¹⁷⁷Lu | 20 MeV | **0.43** | | | 1 measurement |
+| ¹⁸⁶W(p,n)¹⁸⁶Re | 16 MeV | 0.72-3.3 | 0.89-4.1 | 0.99-4.6 | 4 measurements |
+| ²⁰³Tl(p,3n)²⁰¹Pb | 30 MeV | 1.06-1.76 | | | 4 measurements |
+| ²⁰⁹Bi(α,2n)²¹¹At | 29 MeV | 1.10-1.19 | | | 4 measurements |
+| ²⁰⁹Bi(α,3n)²¹⁰At, an impurity | 35 MeV | 1.09-1.58 | | | 6 measurements |
+| ²²⁶Ra(p,2n)²²⁵Ac | 20 MeV | 0.90 | | | 1 measurement |
+| ²³²Th(p,x)²²⁵Ac | 160 MeV | **3.0-3.6** | 3.2-3.8 | | 2 measurements |
+
+A blank means that the library has no data for that beam and target. FENDL-3.2c does not separate
+⁴⁴ᵐSc. The IAEA's curves (arXiv:2006.03125) were read off its figures, not from tables; ¹¹C then comes
+to 7.5 GBq/µA at 16 MeV, in line with the IAEA's own 7.89 at 16.6 MeV
+([quoted here](https://ejnmmipharmchem.springeropen.com/articles/10.1186/s41181-024-00255-1)). The measured
+cross sections are from EXFOR, through
+[EXFORTABLES](https://github.com/arjankoning1/exfortables); Levkovskij's are left out.
+
+**²²⁵Ac from ²²⁶Ra** rests on one published set of cross sections with numbers that could be read
+(Apostolidis et al., [EXFOR O1236](https://github.com/IAEA-NDS/exfor_master/blob/main/exforall/O12/O1236.x4)), of five
+points with a 10-50% uncertainty. No measured thick-target yield was found. ²²⁵Ac after one day at 100 µA on
+thick radium metal, in GBq:
+
+| Proton energy | TENDL-2025 | Apostolidis et al. | Ratio |
+|---|--:|--:|--:|
+| 14 MeV | 9.0 | 6.8 | 1.32 |
+| 16 MeV | 19.2 | 15.6 | 1.23 |
+| 18 MeV | 27.9 | 27.9 | 1.00 |
+| 20 MeV | 33.2 | 36.7 | 0.90 |
+
+- **A real target:** 2.43 MBq after 5 h at 20 µA of 15.6 MeV protons on 1.0 mg of ²²⁶Ra (Nagatsu et al.,
+  [run 3](https://d-nb.info/1243068353/34)). TENDL-2025 gives 2.8 MBq for each mg/cm² of ²²⁶Ra in the beam.
+  The two agree if there was 0.86 mg/cm² of it; the paper does not say, and the authors' [patent](https://patents.google.com/patent/US11752223B2/en) gives 1.0-1.5 mg/cm²
+  that covered the beam only partly. So this supports the calculation, but does not test it closely.
+- **Impurities:** TENDL-2025 also gives ²²⁴Ac, mostly above 16 MeV, and ²²⁶Ac. Neither was checked.
+- **Newer cross sections:** Horn et al. (2024) and Lebeda et al. (2025) measured the reaction near its peak, but
+  their numbers were not available here. The journal has published an
+  [expression of concern](https://pubmed.ncbi.nlm.nih.gov/41786389/) about the second.
+- **From thorium:** both libraries give about three times too much, and TENDL-2025's two files for it disagree
+  by up to a factor of 1.9 (40 against 22 mb at 150 MeV). Use measured cross sections.
+
+**Isomers that decay to the ground state.** Published cross sections of ⁸⁹Zr usually include the ⁸⁹ᵐZr (4.2 min)
+that has decayed to it. Give them as `89Zr = { file = "y89.txt", includes_isomers = true }` in
+`isotope_cross_sections`, and they replace the evaluation's ⁸⁹ᵐZr too. Only isomers
+that decay mostly to the ground state are replaced: ⁵²ᵐMn, which seldom does, stays. With `includes_isomers = false` they
+replace only the ground state, and the evaluation's ⁸⁹ᵐZr is still made and feeds it. If it isn't given, that is
+what happens too, with a warning: for a total, the activity of ⁸⁹Zr comes out about 70% too high at 10.7 MeV.
+Without a table, add the rates of the two: 94% of ⁸⁹ᵐZr decays to ⁸⁹Zr.
+
 ### Choosing data
 
 The libraries can differ a lot for light targets. For p + ⁹Be, ENDF/B-VIII.1,
@@ -844,6 +937,12 @@ Measurements compared with above:
   production of PET and SPECT isotopes", arXiv:2006.03125 (2020).
 - H. Thisgaard et al., "Production of therapeutic quantities of ⁶⁴Cu and ¹¹⁹Sb for radionuclide
   therapy using a small PET cyclotron", WTTC13 abstract 23 (2010).
+- C. Apostolidis et al., "Cyclotron production of Ac-225 for targeted alpha therapy", Appl. Radiat. Isot.
+  62 (2005) 383 (EXFOR O1236).
+- K. Nagatsu et al., "Cyclotron production of ²²⁵Ac from an electroplated ²²⁶Ra target", Eur. J. Nucl. Med.
+  Mol. Imaging 49 (2021) 279.
+- A. Koning, EXFORTABLES, an experimental nuclear reaction database based on EXFOR (MIT license),
+  <https://github.com/arjankoning1/exfortables>.
 - F. Devillet et al., "Performance of IBA new conical shaped niobium [¹⁸O] water targets",
   Cyclotrons 2013, WEPSH043.
 - I. Tilquin et al., Nucl. Instrum. Methods Phys. Res. A 545 (2005) 339.

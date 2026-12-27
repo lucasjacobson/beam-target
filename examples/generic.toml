@@ -297,6 +297,8 @@ cooling_times     = ["1 h", "30 d"]  # and after these times
 # Measured cross sections in place of the data's: a file (energy [MeV], cross section [mb]) for
 # each target isotope and nuclide made from it, relative to this file's directory
 # isotope_cross_sections = { 7Li = { 7Be = "li7_be7.txt" } }
+# If they include an isomer that decays to the nuclide, as is usual for 89Zr, say so:
+# isotope_cross_sections = { 89Y = { 89Zr = { file = "y89.txt", includes_isomers = true } } }
 
 # A denser target: the beam stops about 85 cm in, so no beam power reaches the backstop
 [cases.DT50_beam_stops]

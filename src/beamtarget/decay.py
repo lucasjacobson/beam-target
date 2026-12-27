@@ -91,6 +91,16 @@ def daughters(nuclide):
     return out
 
 
+def ground_fraction(isomer):
+    """The fraction of an isomer (Z, A, isomer) that decays to its ground state, directly or
+    through lower isomers."""
+    return sum(
+        fraction * (1.0 if state == 0 else ground_fraction((Z, A, state)))
+        for (Z, A, state), fraction in daughters(isomer)
+        if (Z, A) == tuple(isomer[:2]) and state < isomer[2]
+    )
+
+
 class DecayChains:
     """The decay of a set of nuclides and of all they decay to.
 

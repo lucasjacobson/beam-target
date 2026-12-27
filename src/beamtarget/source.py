@@ -222,7 +222,9 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         cooling_times: Times after the irradiation [s] to calculate the activity at too.
         isotope_cross_sections: With isotopes, cross sections to use in place of the evaluation's,
             such as measured ones: {target isotope: {nuclide made: file}}, for example
-            {"100Mo": {"99mTc": "mo100.txt"}} (see isotopes.read_cross_section).
+            {"100Mo": {"99mTc": "mo100.txt"}} (see isotopes.read_cross_section). For a ground
+            state, {"file": "y89.txt", "includes_isomers": True} in place of the file says that its
+            cross sections include the isomers that decay to it, so that it replaces them too.
     """
 
     def __init__(
@@ -488,7 +490,7 @@ class BeamTarget(ReactionData, Spectra, Results, SdefCard, Plots):
         for za, products in self.isotope_cross_sections.items():
             target = atom_name(*za)
             require(za in present, f"isotope_cross_sections: there is no {target} in the target")
-            for nuclide, (path, E, _) in products.items():
+            for nuclide, (path, E, *_) in products.items():
                 require(
                     nuclide[0] <= za[0] + beam.Z and nuclide[1] <= za[1] + beam.A,
                     f"isotope_cross_sections: {beam.description}s cannot make "

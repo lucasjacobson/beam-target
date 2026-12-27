@@ -23,6 +23,7 @@ from collections import defaultdict
 
 import numpy as np
 
+from .decay import ground_fraction
 from .endf import NSUB_BEAMS, SUMS, ParticleProduction, _Records, _sections
 from .nuclear import BEAMS, atom_name, parse_atom
 
@@ -114,6 +115,27 @@ def replace_cross_section(sigmas, nuclide, sigma):
         left = sigmas[ground] + sigmas.get(nuclide, 0) - sigma
         sigmas[ground] = np.maximum(left, 0)
     sigmas[nuclide] = sigma
+
+
+def replace_cross_sections(sigmas, tables, totals=()):
+    """Replace several cross sections in sigmas (see replace_cross_section) by those in tables, both
+    {(Z, A, isomer): array}. totals: the ground states in tables whose cross sections include the
+    isomers that decay to them; these replace the isomers that mostly do so too.
+
+    The order in tables does not matter. The totals go first, so that such an isomer given as well
+    is taken out of its total. Other ground states go last, so that they are kept as given.
+    """
+
+    def included(n):
+        return n[2] and (*n[:2], 0) in totals and ground_fraction(n) > 0.5
+
+    for nuclide in [n for n in sigmas if included(n)]:
+        del sigmas[nuclide]
+    for nuclide in sorted(tables, key=lambda n: (n not in totals, n[2] == 0)):
+        if nuclide[2] and (*nuclide[:2], 0) in totals and not included(nuclide):
+            sigmas[nuclide] = tables[nuclide]  # Not part of the total
+        else:
+            replace_cross_section(sigmas, nuclide, tables[nuclide])
 
 
 class IsotopeProduction:
@@ -261,14 +283,14 @@ class IsotopeProduction:
         E = np.atleast_1d(np.asarray(E, dtype=float)) * 1e6
         return sum((xs(E) for xs in self._nonelastic), np.zeros(len(E)))
 
-    def unbalanced_cross_section(self, E, tables=None):
+    def unbalanced_cross_section(self, E, tables=None, totals=()):
         """The part of the non-elastic cross section [b] at E [MeV] whose products are not known:
         channels without them, and the share of the nucleons that lists of products lack, or
         hold too many of (JENDL-5's p + 18O lists several times too much 14N).
 
         tables: {(Z, A, isomer): cross section [b] at E} of nuclides given separately, in place of
         the evaluation's. The nucleons they add (or take away) count toward what is missing (or too
-        many), as far as it goes.
+        many), as far as it goes. totals: those that include isomers (see replace_cross_sections).
         """
         MeV, E = E, np.atleast_1d(np.asarray(E, dtype=float)) * 1e6
         missing = np.zeros(len(E))
@@ -283,10 +305,9 @@ class IsotopeProduction:
         if tables:
             given = self.cross_sections(MeV)
             replaced = dict(given)
-            for nuclide, sigma in tables.items():
-                replace_cross_section(replaced, nuclide, sigma)
+            replace_cross_sections(replaced, tables, totals)
             added = sum(
-                (n[1] * (sigma - given.get(n, 0)) for n, sigma in replaced.items()),
+                (n[1] * (replaced.get(n, 0) - given.get(n, 0)) for n in {**given, **replaced}),
                 np.zeros(len(E)),
             )
             helps = np.maximum(added / self.total[1] * np.sign(net), 0)

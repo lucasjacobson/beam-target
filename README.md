@@ -43,7 +43,10 @@ is funded by SHINE Technologies.
   Measured or recommended cross sections can take the place of an evaluation's:
   `isotope_cross_sections = { 100Mo = { 99mTc = "mo100.txt" } }` gives, for a target isotope and
   a nuclide made from it, a text file with the beam energy [MeV] and the cross section [mb] in its
-  first two columns.
+  first two columns. If they include an isomer that decays to the nuclide, as is usual for ⁸⁹Zr, give
+  `89Zr = { file = "y89.txt", includes_isomers = true }`, so that the evaluation's isomer is not counted
+  too; a warning says where this is unclear. The libraries can be far off for medical isotopes, so check the
+  [comparison with measurements](src/beamtarget/data/README.md#other-medical-isotopes) first.
 - **Solving for a setting:** give the beam energy wanted at the backstop, and the code finds
   a region's length, pressure, or density; give the neutron yield wanted, and it finds the
   beam current.

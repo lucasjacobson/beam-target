@@ -1,6 +1,6 @@
 # TODO
 
-Open items as of 26 December 2026. The most useful items come first in each list.
+Open items as of 27 December 2026. The most useful items come first in each list.
 What the code leaves out on purpose is described under
 [Assumptions and limitations](README.md#assumptions-and-limitations).
 
@@ -10,6 +10,8 @@ What the code leaves out on purpose is described under
       uncertainty, but another from the same group gives less than a third of the calculated yield
       (see the data README). Their full papers may say why. A run of a D₂ or D/T gas target with known
       beam current and energy, gas pressure, and length would also do.
+- [ ] Check ²²⁵Ac from ²²⁶Ra against newer cross sections (Horn et al. 2024, Lebeda et al. 2025) or a
+      measured thick-target yield. Only five points from 2005 could be used (see the data README).
 
 ## Features
 

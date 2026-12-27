@@ -140,7 +140,8 @@ OPTIONAL_CASE_SETTINGS = {
     "cooling_times": None,
     # With isotopes, files of cross sections (energy [MeV], cross section [mb]) to use in place of
     # the evaluation's: {target isotope: {nuclide made: file}}, the files relative to the input
-    # file's directory
+    # file's directory. { file = file, includes_isomers = true } for a ground state whose cross
+    # sections include the isomers that decay to it: it replaces them too
     "isotope_cross_sections": None,
     # Nuclear-data libraries, searched in order for each target isotope: "drosg" (the built-in
     # two-body reactions), names of libraries defined in the user's configuration file (see
@@ -428,16 +429,31 @@ def _read_isotope_files(where, tables, input_path):
     base = os.path.dirname(os.path.abspath(input_path))
     if tables is None:
         return None
+
+    def valid(file):
+        if isinstance(file, dict):
+            return (
+                isinstance(file.get("file"), str)
+                and file.keys() <= {"file", "includes_isomers"}
+                and isinstance(file.get("includes_isomers", False), bool)
+            )
+        return isinstance(file, str)
+
+    def absolute(file):
+        if isinstance(file, dict):
+            return file | {"file": os.path.join(base, file["file"])}
+        return os.path.join(base, file)
+
     if not isinstance(tables, dict) or not all(
-        isinstance(files, dict) and all(isinstance(file, str) for file in files.values())
-        for files in tables.values()
+        isinstance(files, dict) and all(map(valid, files.values())) for files in tables.values()
     ):
         raise InputError(
             f"{where}: isotope_cross_sections must give a file for each target isotope and nuclide "
-            f'made, such as {{ 100Mo = {{ 99mTc = "mo100.txt" }} }}, got {tables!r}'
+            f'made, such as {{ 100Mo = {{ 99mTc = "mo100.txt" }} }}, or {{ file = "y89.txt", '
+            f"includes_isomers = true }} in place of the file, got {tables!r}"
         )
     return {
-        target: {product: os.path.join(base, file) for product, file in files.items()}
+        target: {product: absolute(file) for product, file in files.items()}
         for target, files in tables.items()
     }
 
