@@ -31,10 +31,3 @@ What the code leaves out on purpose is described under
       stop in beryllium, and far more below about 5 MeV. ENDF/B-VIII.1 is still unchecked above 5.24 MeV.
 - [ ] Broaden photon lines in lumped (MT=5) and breakup channels, where the evaluation doesn't say
       which nucleus emits. These lines are only shifted now, except the 3.56 MeV line of p + ⁹Be.
-
-## Release and upkeep
-
-- [ ] Release a new version. Gaussian and wobbled beams, the beam's maximum radius, sources of
-      photons and light ions, any beam direction, combined ring sources, straggling and scattering, isotope production, and activity came after `v0.1.0`.
-      `CITATION.cff` needs the new version and date. The HDF5 `format_version` went from 13 to 20,
-      so check that whatever reads those files accepts it.

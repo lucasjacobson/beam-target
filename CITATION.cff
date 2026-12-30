@@ -3,18 +3,20 @@ message: "If you use this software, please cite it as below."
 type: software
 title: "beam-target"
 abstract: >-
-  Fast, deterministic neutron source terms for light ion beams in gas and solid targets, for
-  MCNP and OpenMC. A beam of protons, deuterons, tritons, 3He, or alphas slows down through gas
-  or solid target regions, with beam divergence, wall scraping, and losses to nuclear
-  reactions; neutrons come from the built-in DROSG-2000 two-body reactions or from evaluated
-  nuclear data libraries in ENDF-6 format, converted to the lab frame with relativistic
-  kinematics. The source is written as an MCNP SDEF card, OpenMC sources, and an HDF5 file.
+  Fast, deterministic neutron (and photon and light-ion) source terms for light ion beams in gas
+  and solid targets, for MCNP and OpenMC. A beam of protons, deuterons, tritons, 3He, or alphas
+  slows down through gas or solid target regions, with beam divergence, energy straggling,
+  scattering, wall scraping, and losses to nuclear reactions; neutrons come from the built-in
+  DROSG-2000 two-body reactions or from evaluated nuclear data libraries in ENDF-6 format, and
+  photons and light ions from the evaluated libraries, converted to the lab frame with
+  relativistic kinematics. The rates at which the beam makes isotopes can be calculated too. The
+  source is written as MCNP SDEF cards, OpenMC sources, and an HDF5 file.
 authors:
   - given-names: Lucas
     family-names: Jacobson
     affiliation: "SHINE Technologies, LLC"
-version: 0.1.0
-date-released: "2026-11-25"
+version: 0.2.0
+date-released: "2026-12-30"
 license: MIT
 repository-code: "https://github.com/lucasjacobson/beam-target"
 keywords:

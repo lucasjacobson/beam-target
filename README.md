@@ -180,7 +180,7 @@ measurements, and how to choose between libraries.
 
 ## Validation
 
-The test suite (`python -m pytest -m ""`, about 1000 tests) checks the physics and the outputs,
+The test suite (`python -m pytest -m ""`, about 1200 tests) checks the physics and the outputs,
 including:
 
 - **MCNP and OpenMC sampling:** MCNP and OpenMC sample the generated sources, and the sampled
@@ -284,7 +284,7 @@ including:
   misses channels that an evaluation in your libraries gives (such as FENDL-3.2c's p + ⁷Li
   above 3.7 MeV), a further warning names it and says to list it before `"drosg"`. A beam
   energy beyond the end of a built-in reaction's data is refused.
-- **Photons and light ions** come only from evaluated data, one kind per case. Only prompt
+- **Photons and light ions** come only from evaluated data. Only prompt
   particles made by the beam's nuclear reactions are included: not decay photons,
   bremsstrahlung, atomic x-rays, or elastically scattered beam particles, nor the photons that
   neutrons make in the target (the transport code's job). Many evaluations give no photons,
@@ -306,7 +306,7 @@ including:
 ## Development
 
 Run the tests with `python -m pytest`: in parallel, and without the slow ones (MCNP and OpenMC
-sampling, convergence, and regression), about 20 s on 16 cores. `python -m pytest -m slow` runs
+sampling, convergence, and regression), about a minute on 16 cores. `python -m pytest -m slow` runs
 those alone (two to three minutes), and `python -m pytest -m ""` runs everything. Tests that need
 full nuclear-data libraries find them in your configuration file (see the
 [data README](src/beamtarget/data/README.md#evaluated-nuclear-data-libraries-nuclear_data)) and
@@ -324,8 +324,8 @@ scripts that draw them.
 
 The version comes from the git tags (setuptools-scm): `0.1.0` at the tag `v0.1.0`, and a
 development version such as `0.1.1.dev5+g1234abc` between releases. To release, set the
-`version` and `date-released` in [`CITATION.cff`](CITATION.cff), commit, and tag the commit
-`vX.Y.Z`. Output files record the exact git commit when the code runs from a git checkout,
+`version` and `date-released` in [`CITATION.cff`](CITATION.cff), describe the changes in
+[`CHANGELOG.md`](CHANGELOG.md), commit, and tag the commit `vX.Y.Z`. Output files record the exact git commit when the code runs from a git checkout,
 and the package version otherwise.
 
 ## Citing
