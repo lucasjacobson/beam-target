@@ -22,7 +22,16 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import MAX_Z, STRAGGLED, assert_counts_match, assert_mean_matches, make_source
+from conftest import (
+    MAX_Z,
+    RING,
+    STRAGGLED,
+    assert_counts_match,
+    assert_mean_matches,
+    check_ring,
+    make_ring,
+    make_source,
+)
 
 from beamtarget import Material
 from beamtarget.units import MEV
@@ -60,6 +69,9 @@ CASES = {
     # test_source.py (test_sdef_directions, test_sdef_entry_position), without MCNP.
     "DT50_-z": ({}, "-z", "backstop_position", (0.0, 0.0, 0.0)),
     "DT50_+z": ({}, "+z", "entry_position", (1.0, 2.0, 3.0)),
+    # Along no axis: a vector, of any length
+    "DT50_tilted": ({}, (-1.0, 2.0, -2.0), "backstop_position", (4.0, 5.0, 6.0)),
+    "DT50_almost_-z": ({}, (0.0, 0.01, -1.0), "entry_position", (0.0, 0.0, 0.0)),
     # Three regions of 1, 2, and 3 output bins (si1 with no, one "i", and "2i" points)
     "regions": (
         dict(
@@ -205,7 +217,8 @@ def sample_case(name, directory, correlated=False):
         assert np.allclose(entry, point)
     r, u, E = run_mcnp(directory, sdef, s.particle.mcnp)
 
-    axis = np.array(AXES[direction], dtype=float)
+    axis = np.array(AXES[direction] if isinstance(direction, str) else direction, dtype=float)
+    axis /= np.linalg.norm(axis)
     d = r - entry
     along = d @ axis
     across = d - along[:, None] * axis
@@ -388,3 +401,11 @@ def test_standard_card_fails_the_correlated_checks(tmp_path):
     sampled = sample_case("DT50_-z", tmp_path)
     with pytest.raises(AssertionError, match="energy, zone"):
         check_correlated(sampled, np.arange(sampled["source"].position_bins_total))
+
+
+@pytest.mark.parametrize("changes", RING.values(), ids=RING)
+def test_combined_ring(tmp_path, changes):
+    """Two cases spread over a ring (or a cylinder), along an axis or tilted."""
+    ring, _ = make_ring(tmp_path, **changes)
+    r, u, E = run_mcnp(tmp_path / "run", ring.get_mcnp_sdef())
+    check_ring(ring, r, u, E * MEV)

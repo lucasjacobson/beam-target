@@ -123,6 +123,16 @@ def _unit_vector(direction):
     return u / np.linalg.norm(u)
 
 
+def standard_direction(direction):
+    """Return a direction, one of DIRECTIONS or any vector (x, y, z), in its standard form: the name
+    if it is along an axis, or else the unit vector as a tuple."""
+    u = _unit_vector(direction)
+    for name, axis in DIRECTIONS.items():
+        if np.allclose(u, axis, rtol=0, atol=1e-12):
+            return name
+    return tuple(float(v) for v in u)
+
+
 def _perpendicular(u):
     """Return a unit vector perpendicular to the unit vector u."""
     a = np.array([1.0, 0.0, 0.0]) if abs(u[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
@@ -139,15 +149,21 @@ def _point(name, value):
 
 def read_placement(path):
     """Return (direction, entry, backstop) stored in a source.h5 file: the beam direction (one
-    of DIRECTIONS) and the points [cm] where the beam enters the first region and where
+    of DIRECTIONS, or a unit vector as a tuple) and the points [cm] where the beam enters the first region and where
     it reaches the backstop."""
     with h5py.File(path, "r") as hf:
         _check_format(path, hf)
         return (
-            str(hf.attrs["direction"]),
+            _read_direction(hf, "direction"),
             np.array(hf.attrs["entry_position"], dtype=float),
             np.array(hf.attrs["backstop_position"], dtype=float),
         )
+
+
+def _read_direction(hf, key):
+    """Return a direction stored in a source.h5: one of DIRECTIONS, or a unit vector (a tuple)."""
+    value = hf.attrs[key]
+    return value if isinstance(value, str) else tuple(float(v) for v in value)
 
 
 def _check_format(path, hf):
@@ -203,7 +219,38 @@ def _merged_spectrum(grids, spectra):
     return np.r_[edges[:-1][keep], edges[-1]], p[keep]
 
 
-def get_openmc_sources(path, direction=None, entry_position=None, backstop_position=None):
+def _combined_source(path, hf, center, axis):
+    """The openmc.IndependentSource of a combined source's source.h5 (several cases spread over a
+    ring, see get_openmc_sources)."""
+    import openmc
+
+    particle = str(hf.attrs["particle"])
+    u = _unit_vector(_read_direction(hf, "axis") if axis is None else axis)
+    grid = _read(hf, f"{particle}_energy_grid")
+    edges, p = _merged_spectrum([grid], [hf[f"{particle}s"][()].sum(axis=0)])
+    half = float(hf.attrs["height"]) / 2
+    space = openmc.stats.CylindricalIndependent(
+        r=openmc.stats.PowerLaw(  # Uniform in area
+            a=float(hf.attrs["inner_radius"]), b=float(hf.attrs["outer_radius"]), n=1
+        ),
+        phi=openmc.stats.Uniform(0.0, 2 * np.pi),
+        z=openmc.stats.Uniform(-half, half),
+        origin=tuple(_point("center", hf.attrs["center"] if center is None else center)),
+        r_dir=tuple(_perpendicular(u)),
+        z_dir=tuple(u),
+    )
+    return openmc.IndependentSource(
+        space=space,
+        angle=openmc.stats.Isotropic(),
+        energy=openmc.stats.Tabular(edges, np.append(p, 0.0), interpolation="histogram"),
+        strength=float(np.sum(p)),
+        particle=PARTICLES[particle],
+    )
+
+
+def get_openmc_sources(
+    path, direction=None, entry_position=None, backstop_position=None, center=None, axis=None
+):
     """Return a list of openmc.IndependentSource for the source in a source.h5 file, of the
     particle it was calculated for (neutrons, photons, ...). For a case with a list of
     particles, path can be the case's directory: the sources of all its particles are returned
@@ -243,6 +290,12 @@ def get_openmc_sources(path, direction=None, entry_position=None, backstop_posit
             the case. A direction other than the case's needs one of them, since turning the
             source moves at least one of its ends.
 
+    The source.h5 of a combined source (a [combined.<name>] table) gives one source: a ring,
+    filled evenly, that emits equally in all directions. To move or turn it, give:
+
+        center: The middle of the ring, (x, y, z) [cm].
+        axis: Its axis, as for direction.
+
     Everything else (lengths, radii, the yield) comes from the calculation; to change it,
     rerun the case.
     """
@@ -259,11 +312,23 @@ def get_openmc_sources(path, direction=None, entry_position=None, backstop_posit
         return [
             source
             for file in files
-            for source in get_openmc_sources(file, direction, entry_position, backstop_position)
+            for source in get_openmc_sources(
+                file, direction, entry_position, backstop_position, center, axis
+            )
         ]
 
     with h5py.File(path, "r") as hf:
         _check_format(path, hf)
+        beam = [direction, entry_position, backstop_position]
+        if str(hf.attrs.get("kind", "case")) == "combined":
+            if any(value is not None for value in beam):
+                raise ValueError(f"{path} is a combined source: place it with center and axis")
+            return [_combined_source(path, hf, center, axis)]
+        if center is not None or axis is not None:
+            raise ValueError(
+                f"{path} is not a combined source: place it with direction and entry_position or "
+                "backstop_position, not center and axis"
+            )
         x_grid = _read(hf, "x_grid")  # cm, from the entry point along the beam
         radius = _read(hf, "radius_mids")  # cm
         # The beam profile across the beam (files before format_version 12: uniform)
@@ -281,7 +346,7 @@ def get_openmc_sources(path, direction=None, entry_position=None, backstop_posit
         reactions = sorted(key.removeprefix(prefix) for key in hf if key.startswith(prefix))
         energy_grids = {rxn: _read(hf, f"{particle}_energy_grid_{rxn}") for rxn in reactions}  # eV
         emitted = {rxn: hf[prefix + rxn].astype(float)[()] for rxn in reactions}  # 1/s
-        case_direction = str(hf.attrs["direction"])
+        case_direction = _read_direction(hf, "direction")
         case_entry = np.array(hf.attrs["entry_position"], dtype=float)
 
     case_u = _unit_vector(case_direction)

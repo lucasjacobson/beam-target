@@ -10,7 +10,7 @@ import h5py
 import pytest
 from conftest import EXAMPLE_INPUT
 
-from beamtarget import BeamTarget, InputError, load_input, main, run_case
+from beamtarget import BeamTarget, InputError, load_combined, load_input, main, run_case
 from beamtarget.cli import _warning_summary
 from beamtarget.units import KEV, MILLIAMPERE, MILLIRADIAN, TORR
 
@@ -129,6 +129,7 @@ EXAMPLE_CASES = [
     "DT50_find_pressure",
     "DT50_find_current",
     "DT50_upstream",
+    "DT50_angled",
     "DT50_aperture",
     "DT50_isotropic",
 ]
@@ -194,6 +195,10 @@ def test_example_cases_show_their_features(example_sources):
     assert s["DT50_find_current"].beam_current_calculated
     assert s["DT50_find_current"].yield_total == pytest.approx(1e13, rel=1e-9)
     assert s["DT50_upstream"].num_regions == 3
+    assert load_input(EXAMPLE_INPUT)["DT50_angled"]["beam_direction"] == pytest.approx(
+        (0.8, 0.6, 0)
+    )
+    assert load_combined(EXAMPLE_INPUT)["ring"]["cases"] == ["DD", "DT50"]
     # The aperture scrapes more of the beam than the chamber wall alone, and earlier
     assert s["DT50_aperture"].wall_power > 2 * s["DT50"].wall_power
     assert s["DT50_aperture"].yield_total < 0.8 * s["DT50"].yield_total
@@ -404,6 +409,9 @@ def test_beam_setting(tmp_path):
         ('[cases.a]\nregions = [{ use = "gas", length = "5 furlongs" }]\n', "unknown length unit"),
         ("[cases.a]\nbeam_radius_entry = [0.2]\n", "beam_radius_entry must be a number and a unit"),
         ('[cases.a]\nbeam_direction = "z"\n', "beam_direction must be one of"),
+        ("[cases.a]\nbeam_direction = [1, 2]\n", "or a vector of three numbers, not all 0"),
+        ("[cases.a]\nbeam_direction = [0, 0, 0]\n", "or a vector of three numbers, not all 0"),
+        ('[cases.a]\nbeam_direction = ["1", "2", "3"]\n', "or a vector of three numbers"),
         ('[cases.a]\nstopping_power = "pstar"\n', "stopping_power must be one of"),
         ('[cases.a]\nbeam = "p"\n', 'beam must be one of "1H", "proton"'),
         ('[cases.a]\nentry_position = ["1 cm", "2 cm"]\n', "entry_position must be a list"),
@@ -439,6 +447,9 @@ def test_beam_setting(tmp_path):
         "unknown length unit",
         "length type",
         "direction",
+        "short direction",
+        "zero direction",
+        "direction type",
         "stopping power",
         "beam",
         "entry position length",

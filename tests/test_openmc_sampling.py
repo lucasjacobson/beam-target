@@ -12,7 +12,16 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import MAX_Z, STRAGGLED, assert_counts_match, assert_mean_matches, make_source
+from conftest import (
+    MAX_Z,
+    RING,
+    STRAGGLED,
+    assert_counts_match,
+    assert_mean_matches,
+    check_ring,
+    make_ring,
+    make_source,
+)
 
 openmc = pytest.importorskip("openmc")
 try:
@@ -89,7 +98,7 @@ def h5_path(tmp_path_factory, mixed_source):
     return path
 
 
-@pytest.fixture(scope="module", params=[*PLACEMENTS, *STRAGGLED])
+@pytest.fixture(scope="module", params=[*PLACEMENTS, "tilted_case", *STRAGGLED])
 def sampled(request, h5_path, mixed_source, tmp_path_factory):
     """Particles sampled by OpenMC for one placement of mixed_source, or for a source with
     straggling, in beam coordinates: distance along the beam from the entry point, distance from
@@ -101,6 +110,10 @@ def sampled(request, h5_path, mixed_source, tmp_path_factory):
         h5_path = tmp_path_factory.mktemp("straggled") / "source.h5"
         s.write_hdf5(h5_path, direction="-z", backstop_position=[0.0, 0.0, 0.0])
     kwargs, axis, (end, point) = PLACEMENTS.get(request.param, PLACEMENTS["case"])
+    if request.param == "tilted_case":  # Along no axis in the file itself
+        axis, end, point = (-1, 2, -2), "backstop", (4, 5, 6)
+        h5_path = tmp_path_factory.mktemp("tilted_case") / "source.h5"
+        s.write_hdf5(h5_path, direction=axis, backstop_position=point)
     axis = np.array(axis, dtype=float) / np.linalg.norm(axis)
     L = s.x_grid_out[-1]
     entry = np.array(point, dtype=float) - (L * axis if end == "backstop" else 0)
@@ -315,3 +328,21 @@ def test_checks_detect_straggling(sampled):
     counts, expected = joint_energies(without, sampled, i, 1)
     with pytest.raises(AssertionError):
         assert_counts_match(counts, expected, "without straggling")
+
+
+@pytest.mark.parametrize("changes", RING.values(), ids=RING)
+def test_combined_ring(tmp_path, changes):
+    """Two cases spread over a ring (or a cylinder), along an axis or tilted."""
+    ring, path = make_ring(tmp_path, **changes)
+    check_ring(ring, *sample(tmp_path / "run", get_openmc_sources(path)))
+
+
+def test_moved_ring(tmp_path):
+    ring, path = make_ring(tmp_path)
+    sources = get_openmc_sources(path, center=[7, 8, 9], axis=[1, 1, 0])
+    particles = sample(tmp_path / "run", sources)
+    ring.center, ring.axis = (7.0, 8.0, 9.0), (0.5**0.5, 0.5**0.5, 0.0)
+    check_ring(ring, *particles)
+    ring.center = (7.0, 8.0, 9.1)  # The check has the power to tell
+    with pytest.raises(AssertionError):
+        check_ring(ring, *particles)

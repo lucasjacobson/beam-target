@@ -24,6 +24,8 @@ files for each one, in a folder named after it: `<output-dir>/<case>/neutron/`,
 `<output-dir>/<case>/photon/`. When a case is run again with other particles, the files of those
 it no longer has are removed.
 
+A [combined source](#combined-sources) has a directory too, with fewer files.
+
 This page describes a neutron source. When the case's `particle` is another one, that particle
 takes the neutron's place everywhere, in names too: `photons_<rxn>`, `photon_energy_grid_<rxn>`,
 `mean_photon_energy`, `photon_energy.png`, and rates in photons/s, for example.
@@ -56,7 +58,7 @@ The complete result, from which the other files can all be remade. Its file attr
 | `particle` | The particle emitted: `"neutron"`, `"photon"`, `"proton"`, `"deuteron"`, `"triton"`, `"helion"`, or `"alpha"` (since `format_version` 14; earlier files hold neutrons) |
 | `code_url` | Where the code lives (its repository) |
 | `input_file` | The input file, when run from one |
-| `direction`, `entry_position`, `backstop_position` | Where the source was placed for the case: the beam direction, and the points where the beam enters and reaches the backstop [cm] |
+| `direction`, `entry_position`, `backstop_position` | Where the source was placed for the case: the beam direction (a name such as `"-z"`, or since `format_version` 20 a unit vector if it is along no axis), and the points where the beam enters and reaches the backstop [cm] |
 | `beam_profile` | `"uniform"` (a beam uniform across its edge radius) or `"gaussian"` (a round Gaussian cut off at its edge radius) |
 | `beam_sigma`, `beam_wobble_radius`, `beam_sigma_units` | For a Gaussian beam: its standard deviation in each direction across the beam as it enters, and the radius of the circle its center is wobbled around (0 for none), both in `beam_sigma_units` |
 | `warnings` | Open neutron channels that were not modeled (or, for another particle, reactions whose data do not give it), evaluations skipped because their format is not supported, and regions whose position mesh is too coarse (empty if none) |
@@ -119,7 +121,9 @@ the backstop:
   the summary) for absolute rates.
 - **Placement.** The `beam_direction` and the `entry_position` or `backstop_position` settings
   place the source (see `examples/generic.toml`). For `-z` the card runs along +z with `POS`
-  at the backstop end; for every other direction `POS` is where the beam enters.
+  at the backstop end; for every other direction, any vector included, `POS` is where the beam enters.
+  ADVANTG 3.2 accepts a tilted beam, in this card and the correlated one: behind 60 cm of water, the
+  biased fluxes above 0.1 MeV are within 5% of the unbiased ones, about their statistical uncertainty.
 - **What this card cannot hold.** An SDEF distribution can depend on only one other variable, so
   the neutron energy depends on emission angle but not on position along the beam, and the
   angular distribution is averaged over position. The OpenMC source and `source.h5` keep the
@@ -196,6 +200,27 @@ Each source's strength is the neutrons it emits [n/s], and OpenMC scales tallies
 of the strengths, so OpenMC tallies come out as absolute rates (per second) with no further
 normalization, unlike MCNP's. It needs the `openmc` Python package (0.16 or later); the rest of
 the package runs without it. It can also move or turn the source; see its docstring.
+
+## Combined sources
+
+A `[combined.<name>]` table (see `examples/generic.toml`) adds the neutrons of several cases, as
+absolute rates, and spreads them evenly over a ring, or a cylinder if `inner_radius` is 0. They leave
+equally in all directions, and have the same spectrum everywhere: how the cases' own neutrons are
+spread in position and angle is not used. The directory `<output-dir>/<name>/` holds:
+
+- `source.sdef`: `RAD` (even in area), `EXT` (from the middle of the ring), and `ERG`, independent of
+  each other; `yield_total` in its summary is that of all the cases. ADVANTG 3.2 accepts it, tilted too: biased and unbiased fluxes behind
+  thin water agree within their statistical uncertainty of 6 to 10%.
+- `source.h5`: the attributes `kind` (`"combined"`), `center`, `axis`, `inner_radius`, `outer_radius`, and `height`
+  [cm]; `neutron_energy_grid`; and `neutrons`, the rate of each case in each energy bin, shape
+  `(cases, energies)`, with the names in its attribute `cases`.
+- `openmc_source.py`: `get_openmc_sources` returns one source for it, which `center = [x, y, z]` and
+  `axis` move or turn.
+- `summary.toml`, with the beam current, yield, and mean energy of each case in `[cases.<name>]`;
+  `energy_spectrum.txt`, with a column for each case; and `plots/neutron_energy.png` and
+  `neutron_energy_log.png`.
+
+If the cases have a list of particles, there is a folder of these for each.
 
 ## `summary.toml`
 

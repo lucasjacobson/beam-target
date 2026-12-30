@@ -48,7 +48,8 @@ energy_bin_width  = "0.01 MeV"
 # reaches the backstop (backstop_position) or where it enters the first region
 # (entry_position); a case may set either. Here the backstop is at the origin, whatever the
 # case's length (even a calculated one).
-beam_direction    = "-z"             # beam direction: -x, +x, -y, +y, -z, or +z
+# beam direction: "-x", "+x", "-y", "+y", "-z", "+z", or a vector [x, y, z] of any length
+beam_direction    = "-z"
 backstop_position = ["0 cm", "0 cm", "0 cm"]
 
 # Physics
@@ -330,6 +331,11 @@ regions        = ["stage1", "stage2", "chamber"]
 beam_direction = "+x"
 entry_position = ["-100 cm", "0 cm", "0 cm"]
 
+# A beam along no axis, 37 degrees from +x toward +y, entering at the origin
+[cases.DT50_angled]
+beam_direction = [0.8, 0.6, 0]
+entry_position = ["0 cm", "0 cm", "0 cm"]
+
 # A narrower aperture halfway along the chamber scrapes the beam there (each region has its
 # own wall radius)
 [cases.DT50_aperture]
@@ -344,3 +350,17 @@ regions = [
 [cases.DT50_isotropic]
 regions             = [{ use = "chamber", divergence = "0 mrad" }]
 angle_bin_width     = "180 deg"
+
+# --- Combined sources ------------------------------------------------------------------------
+
+# Several cases added together, with their own currents, and spread evenly over a ring that emits
+# equally in all directions: here as if one beam were lost on two materials all around the
+# inside of a chamber. The cases must have the same particle and energy_bin_width. They
+# are run, and written, as usual; -c ring runs these two and adds them.
+[combined.ring]
+cases        = ["DD", "DT50"]
+center       = ["0 cm", "0 cm", "50 cm"]  # middle of the ring (default: the origin)
+axis         = "+z"                       # as for beam_direction (default "+z")
+inner_radius = "56 cm"                    # default 0: a solid cylinder
+outer_radius = "57 cm"
+height       = "2.4 cm"                   # along the axis

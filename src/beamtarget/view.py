@@ -25,6 +25,11 @@ def read_surfaces(path, reactions=None, energy=None):
     reactions, which comes last by default when there are several."""
     with h5py.File(path, "r") as f:
         name = f.attrs.get("name", path)
+        if f.attrs.get("kind") == "combined":
+            raise SystemExit(
+                f"{path}: a combined source emits equally in all directions, so it has "
+                "no energy-angle surface"
+            )
         particle = str(f.attrs.get("particle", "neutron"))
         found = [k.removeprefix(f"{particle}s_") for k in f if k.startswith(f"{particle}s_")]
         present = [rxn for rxn in found if np.any(f[f"{particle}s_{rxn}"][()] > 0)]

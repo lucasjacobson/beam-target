@@ -124,7 +124,24 @@ max = "18 MeV" }` is uniform between the two, and `{ file = "energies.txt" }` ta
 file, with an energy [MeV] and a relative intensity per unit energy on each line (linear between
 them). `beam_energy_backstop` is then that of the highest energy.
 
-A plain number is an error for all of these. Unit names are case-sensitive, and `µ` may be
+The beam can point in any direction: `beam_direction` is `"-x"`, `"+x"`, and so on, or a vector such as
+`[0.8, 0.6, 0]`.
+
+A `[combined.<name>]` table adds cases together into one source, spread evenly over a ring (or a
+cylinder) that emits equally in all directions, for example for the neutrons from protons lost
+around the inside of a cyclotron, on aluminum and on iron:
+
+```toml
+[combined.cyclotron]
+cases        = ["loss_Al", "loss_Fe"]  # each with its own current
+center       = ["0 cm", "0 cm", "112 cm"]
+axis         = "+z"
+inner_radius = "56 cm"
+outer_radius = "57 cm"
+height       = "2.4 cm"
+```
+
+A plain number is an error for all quantities in the table above. Unit names are case-sensitive, and `µ` may be
 written for `u`. Only `yield_total` (in n/s) and counts (`position_bins`, `position_substeps`,
 and material compositions) are plain numbers. A case's results (summary, text files,
 `source.h5`, and plots) are in the units it uses, the first one where it uses several for one
@@ -141,7 +158,7 @@ MeV.
 
 ## Outputs
 
-Each case writes `source.h5` (the full source), `source.sdef` (an MCNP SDEF card),
+Each case (and each combined source, without what depends on the angle or the beam) writes `source.h5` (the full source), `source.sdef` (an MCNP SDEF card),
 `source_correlated.sdef` (a longer one that keeps how the angles and energies change along the
 beam; `mcnp_correlated = false` leaves it out),
 `summary.toml`, text profiles, plots, and `surface.html` to its own directory. `get_openmc_sources` turns

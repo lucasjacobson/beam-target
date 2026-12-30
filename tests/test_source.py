@@ -531,6 +531,29 @@ def test_sdef_entry_position(mixed_source, direction, pos, backstop):
     assert ("POS is the backstop end" in text) == (direction == "-z")
 
 
+@pytest.mark.parametrize("correlated", [False, True])
+def test_sdef_any_direction(mixed_source, correlated):
+    """A vector of any length: the card, the summary, and the points along it. One along an axis is
+    the same as its name."""
+    text = mixed_source.get_mcnp_sdef([3, 4, 0], entry_position=(1, 2, 3), correlated=correlated)
+    for card in ("pos = 1 2 3", "axs = 0.6 0.8 0", "vec = 0.6 0.8 0"):
+        assert f"        {card}\n" in text
+    assert "travels along (0.6 0.8 0)" in text and "backstop at (31 42 3) cm" in text
+    assert re.search(r"^c sdef_direction += \[0.6, 0.8, 0.0\]$", text, re.M)
+    entry, backstop = mixed_source.sdef_positions([3, 4, 0], backstop_position=(31, 42, 3))
+    assert list(entry) == pytest.approx([1, 2, 3])
+    long = mixed_source.get_mcnp_sdef([-1.23e-5, -0.7, -0.4], correlated=correlated)
+    assert all(len(x) <= 80 for x in long.splitlines() if not x.startswith("c"))
+    for name, vector in (("-z", (0, 0, -9)), ("+x", (2, 0, 0))):
+        assert mixed_source.get_mcnp_sdef(vector) == mixed_source.get_mcnp_sdef(name)
+
+
+@pytest.mark.parametrize("direction", [(0, 0, 0), (1, 2), (1, float("nan"), 0)])
+def test_sdef_invalid_vector(mixed_source, direction):
+    with pytest.raises(ValueError, match="direction must be a non-zero vector"):
+        mixed_source.get_mcnp_sdef(direction)
+
+
 def test_sdef_default_entry_position(mixed_source):
     assert "        pos = 0 0 0\n" in mixed_source.get_mcnp_sdef("+z")
     assert "        pos = 0 0 -50\n" in mixed_source.get_mcnp_sdef("-z")

@@ -7,9 +7,10 @@ import numpy as np
 import pytest
 from scipy.stats import binom, norm
 
-from beamtarget import BeamTarget, Material, Region
+from beamtarget import BeamTarget, CombinedSource, Material, Region
 from beamtarget.config import ConfigError, config_path, load_config
 from beamtarget.material import dt_gas
+from beamtarget.openmc_source import DIRECTIONS
 from beamtarget.source import DEFAULT_DATA_DIR
 from beamtarget.units import to_internal
 
@@ -212,3 +213,48 @@ def assert_mean_matches(values, mean, variance, what):
     error = np.sqrt(variance / len(values))
     z = (np.mean(values) - mean) / error
     assert abs(z) < MAX_Z, f"{what}: mean off by {z:.1f} sigma"
+
+
+# Combined sources to sample: changes to the ring of make_ring
+RING = {
+    "ring": {},
+    "cylinder": dict(inner_radius=0.0, axis="-x"),
+    "tilted": dict(axis=(-1.0, 2.0, -2.0)),
+}
+
+
+def make_ring(directory, **changes):
+    """A CombinedSource of D/T and pure D cases over a thin ring, and the path of its source.h5."""
+    paths = {}
+    for name, T_frac in (("mix", 0.02), ("pureD", 0.0)):
+        paths[name] = Path(directory, name, "source.h5")
+        make_source(T_frac=T_frac).write_hdf5(paths[name])
+    settings = dict(inner_radius=56.0, outer_radius=57.0, height=2.4, center=(1.0, 2.0, 3.0))
+    ring = CombinedSource("ring", paths, **{**settings, **changes})
+    path = Path(directory, "ring", "source.h5")
+    ring.write_hdf5(path)
+    return ring, path
+
+
+def check_ring(ring, r, u, E):
+    """Particles (positions, directions, energies [eV]) fill the ring evenly at every azimuth, go
+    equally in all directions, and have its spectrum, independently of each other."""
+    axis = np.array(DIRECTIONS[ring.axis] if isinstance(ring.axis, str) else ring.axis)
+    d = r - np.array(ring.center)
+    along = d @ axis
+    across = d - along[:, None] * axis
+    rho = np.linalg.norm(across, axis=1)
+    inner, outer, half = ring.inner_radius, ring.outer_radius, ring.height / 2
+    assert np.all(np.abs(along) <= half * (1 + 1e-6))
+    assert np.all((rho >= inner * (1 - 1e-6)) & (rho <= outer * (1 + 1e-6)))
+    area = (rho**2 - inner**2) / (outer**2 - inner**2)
+    counts = np.histogram2d(area, along, [np.linspace(0, 1, 11), np.linspace(-half, half, 7)])[0]
+    assert_counts_match(counts, np.ones((10, 6)), "area x height")
+    for v in (across / rho[:, None], u, u * np.sign(along)[:, None]):  # Isotropic: average 0
+        assert np.all(np.abs(np.mean(v, axis=0)) < MAX_Z * np.sqrt(0.5 / len(v)))
+    for i in range(3):  # Each component of an isotropic direction is uniform
+        counts, _ = np.histogram(u[:, i], np.linspace(-1, 1, 21))
+        assert_counts_match(counts, np.ones(20), f"direction component {i}")
+    counts, _ = np.histogram(E, ring.energy_grid)
+    assert counts.sum() == len(E)
+    assert_counts_match(counts, ring.spectrum, "energies")

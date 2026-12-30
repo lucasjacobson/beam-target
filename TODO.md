@@ -1,6 +1,6 @@
 # TODO
 
-Open items as of 27 December 2026. The most useful items come first in each list.
+Open items as of 30 December 2026. The most useful items come first in each list.
 What the code leaves out on purpose is described under
 [Assumptions and limitations](README.md#assumptions-and-limitations).
 
@@ -35,6 +35,6 @@ What the code leaves out on purpose is described under
 ## Release and upkeep
 
 - [ ] Release a new version. Gaussian and wobbled beams, the beam's maximum radius, sources of
-      photons and light ions, straggling and scattering, isotope production, and activity came after `v0.1.0`.
-      `CITATION.cff` needs the new version and date. The HDF5 `format_version` went from 13 to 19,
+      photons and light ions, any beam direction, combined ring sources, straggling and scattering, isotope production, and activity came after `v0.1.0`.
+      `CITATION.cff` needs the new version and date. The HDF5 `format_version` went from 13 to 20,
       so check that whatever reads those files accepts it.

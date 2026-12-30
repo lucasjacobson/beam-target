@@ -4,7 +4,7 @@ import textwrap
 
 import numpy as np
 
-from .openmc_source import gaussian_radial_table
+from .openmc_source import _unit_vector, gaussian_radial_table, standard_direction
 from .results import _make_parent_dir
 from .units import MEV
 
@@ -25,7 +25,8 @@ class TooManyDistributions(ValueError):
 # in reverse order instead of using AXS = 0 0 -1, which ADVANTG does not handle correctly.
 # As a result, for "-z" POS is the downstream (backstop) end of the source; for every other
 # direction POS is the point where the beam enters the first region. get_mcnp_sdef takes
-# the beam entry point for every direction and sets POS accordingly.
+# the beam entry point for every direction and sets POS accordingly. Any other direction is a
+# vector, used for both AXS and VEC.
 SDEF_DIRECTIONS = {
     "-x": ("-1 0 0", "-1 0 0", False),
     "+x": ("1 0 0", "1 0 0", False),
@@ -34,6 +35,18 @@ SDEF_DIRECTIONS = {
     "-z": ("0 0 1", "0 0 -1", True),
     "+z": ("0 0 1", "0 0 1", False),
 }
+
+
+def vector_text(v):
+    """Return a vector for a card, to 15 significant digits: three fit in 80 columns."""
+    return " ".join(f"{x + 0.0:.15g}" for x in v)  # + 0.0 turns -0.0 into 0
+
+
+def _direction_label(direction):
+    """A direction in its standard form (see standard_direction) as text for a note."""
+    if isinstance(direction, str):
+        return direction
+    return "(" + " ".join(f"{x + 0.0:.6g}" for x in direction) + ")"
 
 
 def _format_values(values, fmt, per_line, indent="\n       "):
@@ -69,10 +82,7 @@ class SdefCard:
         neither, the beam enters at the origin. backstop_position places the source by its
         backstop end, which stays put even when a length is calculated.
         """
-        if direction not in SDEF_DIRECTIONS:
-            raise ValueError(
-                f"direction must be one of {', '.join(SDEF_DIRECTIONS)}, got {direction!r}"
-            )
+        u = _unit_vector(direction)
         if entry_position is not None and backstop_position is not None:
             raise ValueError("give entry_position or backstop_position, not both")
         given = backstop_position if entry_position is None else entry_position
@@ -80,8 +90,7 @@ class SdefCard:
         point = np.array((0.0, 0.0, 0.0) if given is None else given, dtype=float)
         if point.shape != (3,) or not np.all(np.isfinite(point)):
             raise ValueError(f"{name} must be three numbers (x, y, z), got {given!r}")
-        _, vec, _ = SDEF_DIRECTIONS[direction]
-        along = self.x_grid_out[-1] * np.array(vec.split(), dtype=float)
+        along = self.x_grid_out[-1] * u
         if backstop_position is None:
             return point, point + along
         return point - along, point
@@ -104,7 +113,8 @@ class SdefCard:
         point.
 
         Args:
-            direction: Beam direction, one of SDEF_DIRECTIONS ("-x", "+x", ..., "+z").
+            direction: Beam direction, one of SDEF_DIRECTIONS ("-x", "+x", ..., "+z") or any
+                vector (x, y, z).
             run_info: Optional extra entries for the summary's [run] section.
             entry_position: Point where the beam enters the first region, (x, y, z) [cm].
             backstop_position: Point where the beam reaches the backstop, instead.
@@ -114,7 +124,12 @@ class SdefCard:
         if self.yield_total == 0:
             raise ValueError(f"{self.name}: no {self.particle.plural} are produced, so no source")
         entry, backstop = self.sdef_positions(direction, entry_position, backstop_position)
-        axs, vec, reverse_x = SDEF_DIRECTIONS[direction]
+        direction = standard_direction(direction)
+        if isinstance(direction, str):
+            axs, vec, reverse_x = SDEF_DIRECTIONS[direction]
+        else:
+            axs = vec = vector_text(direction)
+            reverse_x = False
         length = self.x_grid_out[-1]
         pos = backstop if reverse_x else entry  # For -z the card runs along +z from the backstop
 
@@ -143,7 +158,8 @@ class SdefCard:
         name = self.particle.name
         s += f"c     - Tallies are per source {name}: multiply them by yield_total\n"
         s += f"c       ({self.yield_total:.6e} {self.rate_unit}) for absolute rates.\n"
-        s += f"c     - The beam enters at ({point(entry)}) cm, travels along {direction} and\n"
+        s += f"c     - The beam enters at ({point(entry)}) cm, travels along {_direction_label(direction)}"
+        s += " and\n"
         s += (
             f"c       reaches the backstop at ({point(backstop)}) cm, {length:.6g} cm further on.\n"
         )

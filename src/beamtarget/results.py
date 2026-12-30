@@ -8,6 +8,7 @@ import numpy as np
 
 from .isotopes import nuclide_name
 from .nuclear import BEAMS, atom_name
+from .openmc_source import standard_direction
 from .units import from_internal
 from .version import CODE_URL, get_code_version
 
@@ -15,7 +16,7 @@ from .version import CODE_URL, get_code_version
 SUMMARY_LINE_LENGTH = 100
 
 # Version of the HDF5 output layout; increase it whenever the layout changes
-HDF5_FORMAT_VERSION = 19
+HDF5_FORMAT_VERSION = 20
 
 # Nuclides with less than this fraction of the total activity at every time are left out of
 # summary.toml (source.h5 has them all)
@@ -296,7 +297,7 @@ class Results:
             hf.attrs["code_url"] = CODE_URL
             hf.attrs["created"] = self.created
             hf.attrs["warnings"] = self.warnings  # See check_channels and check_position_mesh
-            hf.attrs["direction"] = direction
+            hf.attrs["direction"] = standard_direction(direction)  # A name or a unit vector
             hf.attrs["beam_profile"] = self.beam_profile  # "uniform" or "gaussian"
             if self.beam_profile == "gaussian":  # Cut off at the beam edge (radius_mids)
                 sigma, unit = self.in_units(self.beam_sigma, "radius")

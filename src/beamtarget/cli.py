@@ -22,10 +22,12 @@ from pathlib import Path
 
 import numpy as np
 
+from .combined import CombinedSource, NothingEmitted
 from .config import DROSG, ConfigError, load_config, resolve_nuclear_data
 from .isotopes import read_table
 from .material import PHASES, POSITION_SUBSTEPS, Material, Region
 from .nuclear import BEAM_NAMES, BEAMS, PARTICLES, beam_key
+from .openmc_source import standard_direction
 from .parallel import set_parallel
 from .sdef import SDEF_DIRECTIONS, TooManyDistributions
 from .slowing import STOPPING_POWERS
@@ -116,7 +118,7 @@ OPTIONAL_CASE_SETTINGS = {
     # Beam energy at the backstop (BEAM_ENERGY); give it to calculate the one region value
     # left out
     "beam_energy_backstop": None,
-    "beam_direction": "-z",  # Beam direction in MCNP and OpenMC, see SDEF_DIRECTIONS
+    "beam_direction": "-z",  # In MCNP and OpenMC: one of SDEF_DIRECTIONS, or a vector [x, y, z]
     # Whether to write source_correlated.sdef too, an SDEF card that keeps how the angles and
     # energies change along the beam, by using the source time (see SdefCard._sdef_correlated)
     "mcnp_correlated": True,
@@ -190,6 +192,17 @@ MATERIAL_SETTINGS = {
     "density": DENSITY,  # Mass density of a solid
 }
 
+# Settings of a [combined.<name>] table, several cases added together and spread over a ring (see
+# CombinedSource): name -> default; None means required
+COMBINED_SETTINGS = {
+    "cases": None,  # Names of the cases
+    "center": ["0 cm", "0 cm", "0 cm"],  # The middle of the ring
+    "axis": "+z",  # As for beam_direction
+    "inner_radius": "0 cm",
+    "outer_radius": None,
+    "height": None,  # Along the axis
+}
+
 CASE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
@@ -237,6 +250,23 @@ def _read_measure(where, key, value, measure, units=None):
     if units is not None and measure.output is not None:
         units.setdefault(measure.output, unit)
     return internal
+
+
+def _read_direction(where, key, value):
+    """Return a direction setting, one of SDEF_DIRECTIONS or a vector [x, y, z] of any length, in
+    its standard form (see openmc_source.standard_direction)."""
+    numbers = isinstance(value, list) and all(
+        isinstance(v, (int, float)) and not isinstance(v, bool) for v in value
+    )
+    try:
+        if not (numbers or value in SDEF_DIRECTIONS):
+            raise ValueError
+        return standard_direction(value)
+    except (TypeError, ValueError):
+        raise InputError(
+            f"{where}: {key} must be one of {', '.join(SDEF_DIRECTIONS)}, or a vector of three "
+            f"numbers, not all 0, such as [0.8, 0.6, 0], got {value!r}"
+        ) from None
 
 
 def _check_keys(where, table, allowed, what="setting"):
@@ -458,6 +488,85 @@ def _read_isotope_files(where, tables, input_path):
     }
 
 
+def _read_point(where, key, point):
+    """Return a setting that is a list of three lengths with units, in cm."""
+    if not (isinstance(point, list) and len(point) == 3):
+        raise InputError(
+            f"{where}: {key} must be a list of three lengths [x, y, z] with units, such "
+            f'as ["0 cm", "0 cm", "-10 cm"], got {point!r}'
+        )
+    return [_read_measure(where, f"{key}[{i}]", v, POSITION) for i, v in enumerate(point)]
+
+
+def _read_combined(path, tables, cases):
+    """Return {name: settings} of the [combined.<name>] tables, from the settings of the cases
+    (see load_input). Each has the arguments of CombinedSource under "source" (without name and
+    paths), "cases", their names, and "particles", those that the cases emit if they have a list
+    of them, or None."""
+    combined = {}
+    for name, table in tables.items():
+        where = f"{path} [combined.{name}]"
+        if not CASE_NAME_PATTERN.match(name):
+            raise InputError(f"{where}: names may only use letters, digits, _ . and -")
+        if name in cases:
+            raise InputError(f"{where}: there is a case with this name too")
+        _check_keys(where, table, COMBINED_SETTINGS)
+        s = {**COMBINED_SETTINGS, **table}
+        missing = [key for key, value in s.items() if value is None]
+        if missing:
+            raise InputError(f"{where}: missing {', '.join(missing)}")
+        names = s["cases"]
+        if not (isinstance(names, list) and names and all(isinstance(n, str) for n in names)):
+            raise InputError(f"{where}: cases must be a list of names of cases, got {names!r}")
+        unknown = [n for n in names if n not in cases]
+        if unknown:
+            raise InputError(f"{where}: no case(s) named {', '.join(unknown)}")
+        if len(set(names)) < len(names):
+            raise InputError(f"{where}: cases names a case twice")
+
+        def emitted(case):  # {particle: energy bin width}, and whether they are a list
+            settings = cases[case]
+            many = settings["particles"]
+            each = [settings["source"]] if many is None else many.values()
+            return {x["particle"]: x["energy_bin_width"] for x in each}, many is not None
+
+        first = emitted(names[0])
+        for other in names[1:]:
+            if emitted(other) != first:
+                raise InputError(
+                    f"{where}: the cases must have the same particle and energy_bin_width, unlike "
+                    f"{names[0]} and {other}"
+                )
+        radii = {
+            key: _read_measure(where, key, s[key], POSITION)
+            for key in ("inner_radius", "outer_radius", "height")
+        }
+        if not 0 <= radii["inner_radius"] < radii["outer_radius"]:
+            raise InputError(f"{where}: outer_radius must be larger than inner_radius (0 or more)")
+        if radii["height"] <= 0:
+            raise InputError(f"{where}: height must be greater than 0")
+        combined[name] = {
+            "source": {
+                "center": _read_point(where, "center", s["center"]),
+                "axis": _read_direction(where, "axis", s["axis"]),
+                **radii,
+            },
+            "cases": names,
+            "particles": list(first[0]) if first[1] else None,
+        }
+    return combined
+
+
+def load_combined(path, cases=None):
+    """Read a TOML input file and return {name: settings} of its [combined.<name>] tables, each
+    several cases added together and spread over a ring (see COMBINED_SETTINGS), for run_combined.
+    cases: what load_input(path) returns, if it has been read already."""
+    if cases is None:
+        cases = load_input(path)
+    with open(path, "rb") as f:
+        return _read_combined(path, tomllib.load(f).get("combined", {}), cases)
+
+
 def load_input(path):
     """Read a TOML input file and return {case name: settings}.
 
@@ -491,7 +600,7 @@ def load_input(path):
             data = tomllib.load(f)
         except tomllib.TOMLDecodeError as e:
             raise InputError(f"{path}: {e}") from None
-    _check_keys(path, data, ["defaults", "materials", "regions", "cases"], what="table")
+    _check_keys(path, data, ["defaults", "materials", "regions", "cases", "combined"], what="table")
     allowed = (
         list(CASE_SETTINGS)
         + list(BEAM_SETTINGS)
@@ -600,11 +709,7 @@ def load_input(path):
         for region in regions:  # A density unit from the materials, if the regions give none
             for quantity, unit in material_units[region.material.name].items():
                 units.setdefault(quantity, unit)
-        if s["beam_direction"] not in SDEF_DIRECTIONS:
-            raise InputError(
-                f"{where}: beam_direction must be one of {', '.join(SDEF_DIRECTIONS)}, "
-                f"got {s['beam_direction']!r}"
-            )
+        direction = _read_direction(where, "beam_direction", s["beam_direction"])
         placement = [key for key in PLACEMENT_SETTINGS if key in s]
         if len(placement) > 1:  # The case's own setting overrides the other from [defaults]
             placement = [key for key in PLACEMENT_SETTINGS if key in case]
@@ -612,15 +717,7 @@ def load_input(path):
                 raise InputError(f"{where}: give entry_position or backstop_position, not both")
         positions = {key: None for key in PLACEMENT_SETTINGS}
         for key in placement:
-            point = s[key]
-            if not (isinstance(point, list) and len(point) == 3):
-                raise InputError(
-                    f"{where}: {key} must be a list of three lengths [x, y, z] with units, such "
-                    f'as ["0 cm", "0 cm", "-10 cm"], got {point!r}'
-                )
-            positions[key] = [  # [cm]
-                _read_measure(where, f"{key}[{i}]", v, POSITION) for i, v in enumerate(point)
-            ]
+            positions[key] = _read_point(where, key, s[key])  # [cm]
         if s["stopping_power"] not in STOPPING_POWERS:
             raise InputError(
                 f"{where}: stopping_power must be one of {', '.join(STOPPING_POWERS)}, "
@@ -687,7 +784,7 @@ def load_input(path):
                 "nuclear_data": nuclear_data,
                 "units": units,
             },
-            "beam_direction": s["beam_direction"],
+            "beam_direction": direction,
             "mcnp_correlated": s["mcnp_correlated"],
             "single_precision": s["single_precision"],
             **positions,
@@ -876,16 +973,62 @@ def _run_particle(name, settings, output_dir, input_file, name_width, plots):
         "sdef_backstop_position": backstop,
     }
     source.write_text_files(case_dir, {**run_info, **sdef_info})
-    # Fixed widths, so the lines of a run line up
     if emits:
-        mean, unit = source.in_units(source.mean_neutron_energy(), "neutron_energy")
-        result = (
-            f"{source.yield_total:.3e} {source.rate_unit:<9}  mean energy {mean:5.2f} {unit:<3}"
+        result = _result_text(
+            source, *source.in_units(source.mean_neutron_energy(), "neutron_energy")
         )
     else:
         result = f"no {source.particle.plural}, {len(source.isotope_rates)} nuclides made"
-    logger.info(f"{name:<{name_width}}  {result:<42}  {time.time() - t0:6.1f} s")
+    _log_result(name, name_width, result, t0)
     return source
+
+
+def run_combined(name, settings, output_dir="output", input_file=None, name_width=0, plots=True):
+    """Add up cases that run_case has written to output_dir, spread them over a ring, and write
+    <output_dir>/<name>/ (settings: one of load_combined()): source.h5, openmc_source.py,
+    source.sdef, summary.toml, energy_spectrum.txt, and (unless plots is False) plots of the
+    spectrum. If the cases have a list of particles, there is a folder of these for each, and a list
+    of CombinedSources is returned; otherwise the CombinedSource. If none of the cases emits the
+    particle there is no source: a warning, and None in its place.
+    """
+    for particle in PARTICLES:  # Of an earlier run
+        _remove_outputs(Path(output_dir, name, particle), everything=True)
+    _remove_outputs(Path(output_dir, name), everything=True)
+    run_info = {} if input_file is None else {"input_file": str(input_file)}
+    sources = []
+    for particle in settings["particles"] or [""]:
+        t0 = time.time()
+        label = f"{name}/{particle}" if particle else name
+        directory = os.path.join(output_dir, name, particle)
+        paths = {
+            case: os.path.join(output_dir, case, particle, "source.h5")
+            for case in settings["cases"]
+        }
+        try:
+            source = CombinedSource(label, paths, **settings["source"])
+        except NothingEmitted as e:
+            logger.warning(f"{label}: warning: {str(e).removeprefix(f'{label}: ')}, so no source")
+            sources.append(None)
+            continue
+        source.write_hdf5(os.path.join(directory, "source.h5"), run_info)
+        write_openmc_module(directory)
+        source.write_mcnp_sdef(os.path.join(directory, "source.sdef"), run_info)
+        source.write_text_files(directory, run_info)
+        if plots:
+            source.make_plots(os.path.join(directory, "plots"))
+        mean, unit = from_internal(source.mean_energy(), source.energy_unit), source.energy_unit
+        _log_result(label, name_width, _result_text(source, mean, unit), t0)
+        sources.append(source)
+    return sources if settings["particles"] else sources[0]
+
+
+def _result_text(source, mean, unit):
+    return f"{source.yield_total:.3e} {source.rate_unit:<9}  mean energy {mean:5.2f} {unit:<3}"
+
+
+def _log_result(name, name_width, result, t0):
+    """The result line of a case: fixed widths, so the lines of a run line up."""
+    logger.info(f"{name:<{name_width}}  {result:<42}  {time.time() - t0:6.1f} s")
 
 
 def _start_worker(verbose, cores, tokens):
@@ -960,7 +1103,8 @@ def main(argv=None):
         "Each case is written to <output-dir>/<case>/: source.h5, openmc_source.py, "
         "source.sdef, plots/, surface.html, summary.toml, axial_profile.txt, "
         "energy_spectrum.txt, and angular_distribution.txt. A case with a list of particles has "
-        "a directory of these for each, <output-dir>/<case>/<particle>/.",
+        "a directory of these for each, <output-dir>/<case>/<particle>/. A [combined.<name>] table "
+        "adds cases together into one source spread over a ring, in <output-dir>/<name>/.",
     )
     parser.add_argument("input", help="TOML input file (see examples/generic.toml)")
     parser.add_argument(
@@ -969,7 +1113,8 @@ def main(argv=None):
         action="append",
         dest="cases",
         metavar="NAME",
-        help="run only this case (repeat for several; default: all cases)",
+        help="run only this case, or this combined source and its cases (repeat for several; "
+        "default: all)",
     )
     parser.add_argument(
         "-o", "--output-dir", default="output", help="directory for results (default: output)"
@@ -999,16 +1144,19 @@ def main(argv=None):
 
     try:
         cases = load_input(args.input)
+        combined = load_combined(args.input, cases)
     except (InputError, OSError) as e:
         parser.exit(2, f"error: {e}\n")
     if args.list:
-        print("\n".join(cases))
+        print("\n".join([*cases, *combined]))
         return
     if args.cases:
-        unknown = [name for name in args.cases if name not in cases]
+        unknown = [name for name in args.cases if name not in {**cases, **combined}]
         if unknown:
             parser.exit(2, f"error: no case(s) named {', '.join(unknown)} in {args.input}\n")
-        cases = {name: cases[name] for name in args.cases}
+        combined = {name: combined[name] for name in args.cases if name in combined}
+        needed = [[name] if name in cases else combined[name]["cases"] for name in args.cases]
+        cases = {name: cases[name] for names in needed for name in names}
 
     setup_logging(args.verbose)
     t0 = time.time()
@@ -1019,7 +1167,8 @@ def main(argv=None):
         f"results in {os.path.join(args.output_dir, '')}"  # Trailing separator: a directory
     )
     labels = {name: _case_labels(name, settings) for name, settings in cases.items()}
-    width = max(len(label) for own in labels.values() for label in own)
+    rings = {name: _case_labels(name, settings) for name, settings in combined.items()}
+    width = max(len(label) for own in [*labels.values(), *rings.values()] for label in own)
     # The likely slowest first, so that none starts last and holds up the end
     order = sorted(cases, key=lambda name: -_expected_cost(cases[name]))
     # Warnings are held back and listed at the end, each once: the cases often share them
@@ -1050,6 +1199,12 @@ def main(argv=None):
             handler.held = messages
             for name in order:
                 run_case(name, cases[name], args.output_dir, args.input, width, not args.no_plots)
+        for name, settings in combined.items():  # From the files the cases have written
+            before = len(messages)
+            handler.held = messages
+            run_combined(name, settings, args.output_dir, args.input, width, not args.no_plots)
+            if len(messages) > before:
+                labels[name] = rings[name]
         logger.info(f"Done in {time.time() - t0:.1f} s")
     finally:
         handler.held = None
